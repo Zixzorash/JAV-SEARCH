@@ -1,0 +1,2389 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Video Search Launcher · In-App Viewer</title>
+  <meta name="theme-color" content="#0f0f13" />
+  <!-- โหลด Tailwind CSS, HLS.js (สำหรับเล่นไฟล์ .m3u8) และฟอนต์ Inter + Noto Sans Thai -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans Thai', 'sans-serif'],
+          },
+          colors: {
+            bg: '#0f0f13',
+            card: '#1a1a22',
+            cardHover: '#232330',
+            borderDark: '#2a2a38',
+            accent: '#ff3b6b',
+            accentHover: '#ff5a84',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* ซ่อน Scrollbar สำหรับแถบแท็บแนวนอน */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* ตัดข้อความไม่เกิน 2 บรรทัด */
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body class="bg-bg text-zinc-100 font-sans min-h-screen flex flex-col antialiased selection:bg-accent/30 selection:text-white">
+
+  <!-- ส่วนหัวและช่องค้นหาแบบ Sticky -->
+  <header class="sticky top-0 z-40 bg-bg/95 backdrop-blur-md border-b border-borderDark">
+    <div class="max-w-7xl mx-auto px-4 py-3">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2">
+            <span>🎬</span>
+            <span><span class="text-accent">Video</span> Search Hub</span>
+          </h1>
+          <p class="text-xs text-zinc-400">รวมรายการวิดีโอจากทุกเว็บไว้ในหน้าเดียว</p>
+        </div>
+
+        <!-- ปุ่มสลับไปยังหน้าเลือกเว็บ / ตั้งค่า -->
+        <div class="flex items-center gap-2">
+          <button id="btnToggleSites" onclick="switchView('sites')"
+            class="px-3 py-2 rounded-xl bg-card hover:bg-cardHover border border-borderDark text-xs sm:text-sm font-medium flex items-center gap-1.5 transition">
+            <span>🌐 เว็บที่เลือก</span>
+            <span id="selectedCountBadge" class="bg-accent text-white text-xs px-2 py-0.5 rounded-full font-semibold">0</span>
+          </button>
+          <button onclick="openSettingsModal()" title="ตั้งค่า Proxy"
+            class="p-2 rounded-xl bg-card hover:bg-cardHover border border-borderDark text-zinc-300 hover:text-white transition">
+            ⚙️
+          </button>
+        </div>
+      </div>
+
+      <!-- ช่องค้นหา -->
+      <div class="mt-3 flex gap-2">
+        <div class="relative flex-1">
+          <input type="text" id="query"
+            placeholder="พิมพ์คำค้นหา / รหัสหนัง / ชื่อนักแสดง..."
+            autocomplete="off"
+            class="w-full bg-card border border-borderDark focus:border-accent rounded-xl px-4 py-3 text-sm sm:text-base text-white placeholder-zinc-500 outline-none transition" />
+          <button id="clearQueryBtn" onclick="clearQuery()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-1">
+            ✕
+          </button>
+        </div>
+        <button id="searchBtn" onclick="doSearch(false)"
+          class="bg-accent hover:bg-accentHover active:scale-95 text-white font-semibold px-4 sm:px-5 rounded-xl transition whitespace-nowrap text-sm sm:text-base disabled:opacity-50 disabled:cursor-not-allowed">
+          ค้นหา
+        </button>
+        <button id="searchAllBtn" onclick="doSearch(true)" title="ค้นหาจากทุกเว็บไซต์ที่มีในระบบรวมในหน้าเดียว"
+          class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold px-3.5 sm:px-4 rounded-xl transition whitespace-nowrap text-xs sm:text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+          🌐 ทุกเว็บ
+        </button>
+      </div>
+
+      <!-- แถบสลับโหมดการแสดงผล -->
+      <div class="mt-3 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex bg-card p-1 rounded-xl border border-borderDark text-xs sm:text-sm">
+          <button id="tabFeed" onclick="switchView('feed')"
+            class="px-3 py-1.5 rounded-lg font-medium transition bg-accent text-white">
+            📺 รายการวิดีโอ
+          </button>
+          <button id="tabIframe" onclick="switchView('iframe')"
+            class="px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white">
+            🖥️ เว็บในแอป (Iframe)
+          </button>
+          <button id="tabSites" onclick="switchView('sites')"
+            class="px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white">
+            ☑️ เลือกเว็บ
+          </button>
+        </div>
+
+        <div id="statusSummary" class="text-xs text-zinc-400 truncate max-w-full"></div>
+      </div>
+
+      <!-- แถบความคืบหน้าการดึงข้อมูล -->
+      <div id="progressWrap" class="hidden mt-2.5 h-1.5 w-full bg-borderDark rounded-full overflow-hidden">
+        <div id="progressBar" class="h-full bg-accent transition-all duration-200 w-0"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- พื้นที่เนื้อหาหลัก -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-4">
+
+    <!-- ================= 1. โหมดแสดงรายการวิดีโอ (Video Feed) ================= -->
+    <section id="viewFeed" class="space-y-4">
+      <!-- สถานะการดึงข้อมูลแต่ละเว็บ -->
+      <div id="siteStatusBar" class="hidden flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+
+      <!-- แถบควบคุมรูปแบบการรวมวิดีโอในหน้าเดียว และตัวกรองแหล่งที่มา -->
+      <div id="resultFilterBar" class="hidden space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <!-- ปุ่มสลับรูปแบบการแสดงผลรวมทุกเว็บในหน้าเดียว -->
+          <div class="flex bg-card p-1 rounded-xl border border-borderDark text-xs">
+            <button id="layoutMixedBtn" onclick="setFeedLayout('mixed')"
+              class="px-3 py-1.5 rounded-lg font-medium transition bg-accent text-white">
+              🔀 รวมสลับทุกเว็บ
+            </button>
+            <button id="layoutGroupedBtn" onclick="setFeedLayout('grouped')"
+              class="px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white">
+              📑 แยกหมวดแต่ละเว็บ
+            </button>
+            <button id="layoutMultiIframeBtn" onclick="setFeedLayout('multi-iframe')"
+              class="px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white">
+              🪟 รวมหน้าต่างทุกเว็บ
+            </button>
+          </div>
+          <div class="text-xs text-zinc-400" id="totalVideosLabel"></div>
+        </div>
+        <div id="sourceFilterChips" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+      </div>
+
+      <!-- กริดแสดงวิดีโอแบบรวมสลับทุกเว็บ -->
+      <div id="videoGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></div>
+
+      <!-- พื้นที่แสดงวิดีโอแยกกลุ่มตามแต่ละเว็บในหน้าเดียวกัน -->
+      <div id="groupedVideoContainer" class="hidden space-y-6"></div>
+
+      <!-- พื้นที่รวมหน้าต่างเว็บ (Multi-Iframe) ของทุกเว็บในหน้าเดียว -->
+      <div id="multiIframeGrid" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4"></div>
+
+      <!-- หน้าจอว่างเมื่อยังไม่ได้ค้นหา -->
+      <div id="feedEmptyState" class="bg-card border border-borderDark rounded-2xl p-8 text-center max-w-xl mx-auto mt-6">
+        <div class="text-4xl mb-3">🔍</div>
+        <h2 class="text-base sm:text-lg font-semibold text-white">ค้นหาวิดีโอในหน้าเดียว</h2>
+        <p class="text-sm text-zinc-400 mt-1.5 leading-relaxed">
+          พิมพ์คำค้นหาด้านบน ระบบจะดึงรายการวิดีโอจากเว็บที่เลือกมาแสดงเป็นการ์ดทันทีโดยไม่ต้องเปิดแท็บใหม่
+          <br><span class="text-xs text-zinc-500">(แนะนำเลือก <b>EPorner</b> เพื่อความเร็วสูงสุดผ่าน API หรือใช้โหมด Iframe สำหรับเว็บที่ป้องกัน Proxy)</span>
+        </p>
+        <div class="mt-4 flex flex-wrap justify-center gap-2" id="quickHistoryChips"></div>
+      </div>
+    </section>
+
+    <!-- ================= 2. โหมดแสดงหน้าเว็บในแอป (In-App Iframe) ================= -->
+    <section id="viewIframe" class="hidden space-y-3">
+      <!-- แถบแท็บเลือกเว็บในโหมด Iframe -->
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" id="iframeTabs"></div>
+
+      <!-- แถบควบคุม Iframe -->
+      <div id="iframeToolbar" class="hidden bg-card border border-borderDark rounded-xl px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-accent/20 text-accent shrink-0" id="iframeSiteName">-</span>
+          <span class="text-xs text-zinc-400 truncate" id="iframeUrlText"></span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="reloadActiveIframe()" class="px-2.5 py-1.5 rounded-lg bg-bg hover:bg-cardHover border border-borderDark text-xs text-zinc-200 transition">
+            🔄 โหลดใหม่
+          </button>
+          <a id="iframeExternalLink" href="#" target="_blank" rel="noopener noreferrer"
+            class="px-2.5 py-1.5 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/40 text-xs text-accent font-medium transition">
+            เปิดหน้าเต็ม ↗
+          </a>
+        </div>
+      </div>
+
+      <!-- พื้นที่ Iframe -->
+      <div id="iframeContainer" class="relative w-full h-[72vh] bg-card border border-borderDark rounded-2xl overflow-hidden">
+        <div id="iframePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6">
+          <div class="text-4xl mb-2">🖥️</div>
+          <p class="text-sm font-medium text-zinc-200">เลือกเว็บไซต์ด้านบน หรือพิมพ์คำค้นหาเพื่อแสดงหน้าเว็บในแอป</p>
+          <p class="text-xs text-zinc-500 mt-1">หมายเหตุ: บางเว็บไซต์ตั้งค่าป้องกันการฝัง Iframe (X-Frame-Options) หากหน้าจอว่างให้กดปุ่ม "เปิดหน้าเต็ม ↗"</p>
+        </div>
+        <iframe id="mainIframe" class="hidden w-full h-full border-0 bg-white" allowfullscreen
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"></iframe>
+      </div>
+    </section>
+
+    <!-- ================= 3. โหมดเลือกเว็บไซต์และประวัติ ================= -->
+    <section id="viewSites" class="hidden space-y-5">
+      <div>
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
+          <h2 class="text-sm font-semibold text-zinc-300 uppercase tracking-wider">เลือกเว็บไซต์ที่ต้องการค้นหา</h2>
+          <div class="flex items-center gap-2 text-xs">
+            <button onclick="selectRecommended()" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 font-medium transition">แนะนำ (ดึงข้อมูลไว)</button>
+            <button onclick="selectGroup()" class="px-2.5 py-1 rounded-lg bg-card hover:bg-cardHover border border-borderDark text-zinc-300 transition">เลือกกลุ่มนี้</button>
+            <button onclick="selectAll()" class="px-2.5 py-1 rounded-lg bg-card hover:bg-cardHover border border-borderDark text-zinc-300 transition">ทั้งหมด</button>
+            <button onclick="selectNone()" class="px-2.5 py-1 rounded-lg bg-card hover:bg-cardHover border border-borderDark text-zinc-400 transition">ล้าง</button>
+          </div>
+        </div>
+
+        <!-- แท็บหมวดหมู่เว็บ -->
+        <div id="groupTabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-2 mb-2"></div>
+
+        <!-- กริดรายการเว็บ -->
+        <div id="sitesGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5"></div>
+      </div>
+
+      <!-- ประวัติการค้นหา -->
+      <div class="pt-4 border-t border-borderDark">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold text-zinc-300 uppercase tracking-wider">ประวัติการค้นหา</h2>
+          <button onclick="clearHistory()" class="text-xs text-accent hover:underline">ล้างประวัติ</button>
+        </div>
+        <div id="historyList" class="space-y-2"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal เล่นวิดีโอ / ดูหน้าเว็บในแอป (รองรับ HTML5 Video, HLS .m3u8 และ Iframe พร้อมตัวเลือกลิงก์ทั้งหมด) -->
+  <div id="playerModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5">
+    <div class="bg-card border border-borderDark rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
+      <div class="px-4 py-3 border-b border-borderDark flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 mb-0.5">
+            <span id="modalSiteBadge" class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded bg-accent/20 text-accent"></span>
+            <span id="modalActiveSourceBadge" class="hidden text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400"></span>
+          </div>
+          <h3 id="modalTitle" class="text-sm sm:text-base font-semibold text-white truncate"></h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a id="modalExternalBtn" href="#" target="_blank" rel="noopener noreferrer"
+            class="px-3 py-1.5 rounded-xl bg-bg hover:bg-cardHover border border-borderDark text-xs text-zinc-200 transition">
+            เปิดต้นฉบับ ↗
+          </a>
+          <button onclick="closePlayerModal()"
+            class="w-8 h-8 rounded-xl bg-bg hover:bg-accent text-zinc-300 hover:text-white flex items-center justify-center transition">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- พื้นที่เครื่องเล่นวิดีโอ (สลับอัตโนมัติระหว่าง Native Video Player และ Iframe) -->
+      <div class="relative w-full aspect-video bg-black shrink-0 max-h-[55vh]">
+        <video id="modalVideo" controls playsinline preload="metadata" referrerpolicy="no-referrer" crossorigin="anonymous"
+          class="hidden w-full h-full bg-black outline-none"></video>
+        <iframe id="modalIframe" class="hidden w-full h-full border-0" allowfullscreen referrerpolicy="no-referrer"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"></iframe>
+
+        <!-- แสดงสถานะเมื่อกำลังดึงลิงก์วิดีโอหรือเกิดข้อผิดพลาด -->
+        <div id="playerOverlayMsg" class="hidden absolute inset-0 bg-black/80 flex flex-col items-center justify-center p-4 text-center gap-2">
+          <div id="playerOverlayIcon" class="text-2xl">⏳</div>
+          <p id="playerOverlayText" class="text-xs sm:text-sm text-zinc-200 max-w-md"></p>
+        </div>
+      </div>
+
+      <!-- แผงแสดงตัวเลือกลิงก์วิดีโอทั้งหมดที่สกัดได้ และตั้งค่า Header กันบล็อก -->
+      <div class="p-3.5 bg-bg/80 border-t border-borderDark space-y-2.5 overflow-y-auto">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-semibold text-zinc-200">🎬 ตัวเลือกลิงก์วิดีโอ (Player Sources)</span>
+            <span id="sourceExtractStatus" class="text-zinc-400"></span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="retryExtractLinks()" title="ลองดึงลิงก์วิดีโอจากหน้าเว็บอีกครั้ง"
+              class="px-2.5 py-1 rounded-lg bg-card hover:bg-cardHover border border-borderDark text-[11px] text-zinc-300 transition">
+              🔄 ดึงลิงก์ใหม่
+            </button>
+            <button onclick="copyActiveSourceUrl()"
+              class="px-2.5 py-1 rounded-lg bg-card hover:bg-cardHover border border-borderDark text-[11px] text-zinc-200 transition">
+              📋 คัดลอกลิงก์นี้
+            </button>
+            <a id="activeSourceDirectLink" href="#" target="_blank" rel="noopener noreferrer"
+              class="px-2.5 py-1 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/40 text-[11px] text-accent font-medium transition">
+              เปิดไฟล์ตรง ↗
+            </a>
+          </div>
+        </div>
+
+        <!-- รายการปุ่มตัวเลือกลิงก์ทั้งหมด -->
+        <div id="sourceOptionsList" class="flex flex-wrap gap-2"></div>
+
+        <!-- แถบตั้งค่า Header กันบล็อก (Referer / Proxy Stream) -->
+        <div class="pt-2 border-t border-borderDark/70 flex flex-wrap items-center gap-2 text-[11px]">
+          <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-card border border-borderDark text-zinc-200 cursor-pointer shrink-0">
+            <input type="checkbox" id="useProxyStreamToggle" onchange="onProxyStreamToggleChange()" class="accent-accent w-3.5 h-3.5 rounded" />
+            <span>🛡️ เล่นผ่าน Proxy + Header (แก้ติดบล็อก)</span>
+          </label>
+          <div class="flex items-center gap-1.5 flex-1 min-w-[200px]">
+            <span class="text-zinc-400 shrink-0">Referer:</span>
+            <input type="text" id="playerRefererInput" placeholder="https://..."
+              class="flex-1 bg-card border border-borderDark focus:border-accent rounded-lg px-2.5 py-1 text-[11px] text-zinc-200 outline-none" />
+            <button onclick="reloadCurrentSourceWithHeaders()"
+              class="px-2.5 py-1 rounded-lg bg-accent/20 hover:bg-accent text-accent hover:text-white font-medium transition shrink-0">
+              ใช้ Header นี้
+            </button>
+          </div>
+        </div>
+
+        <p id="modalHint" class="text-[11px] text-zinc-500">
+          ระบบใส่ <b>no-referrer</b> ให้อัตโนมัติ หากไฟล์ MP4/HLS ยังโดนบล็อก ให้ติ๊ก <b>🛡️ เล่นผ่าน Proxy + Header</b> (แนะนำใช้ร่วมกับ Cloudflare Worker ในหน้าตั้งค่า ⚙️) หรือสลับไปเลือกตัวเลือก <b>Player Embed</b>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal ตั้งค่า Proxy และ Header -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-card border border-borderDark rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">⚙️ ตั้งค่า Proxy & Header</h3>
+        <button onclick="closeSettingsModal()" class="text-zinc-400 hover:text-white text-lg">✕</button>
+      </div>
+
+      <div class="space-y-2">
+        <label class="text-xs font-medium text-zinc-300 block">เลือก CORS Proxy หลัก (ระบบจะสลับตัวสำรองให้อัตโนมัติหากล่ม)</label>
+        <select id="proxySelect" onchange="toggleCustomProxyInput()"
+          class="w-full bg-bg border border-borderDark rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-accent">
+          <option value="allorigins_get">AllOrigins JSON Wrapper (แนะนำ · เสถียร)</option>
+          <option value="codetabs">CodeTabs Proxy</option>
+          <option value="corsproxy">CorsProxy.io</option>
+          <option value="allorigins_raw">AllOrigins Raw</option>
+          <option value="cors_eu">CORS.eu.org</option>
+          <option value="custom">Custom Proxy / Cloudflare Worker ส่วนตัว</option>
+        </select>
+      </div>
+
+      <div id="customProxyWrap" class="hidden space-y-2">
+        <label class="text-xs font-medium text-zinc-300 block">URL ของ Cloudflare Worker / Custom Proxy</label>
+        <input type="text" id="customProxyInput" placeholder="https://my-worker.yourname.workers.dev/?url="
+          class="w-full bg-bg border border-borderDark rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-accent" />
+      </div>
+
+      <!-- โค้ด Cloudflare Worker ฟรี สำหรับปลดล็อก Proxy สาธารณะที่โดนแบน + ส่งต่อ Header/Range สำหรับเล่นวิดีโอ -->
+      <div class="bg-bg border border-borderDark rounded-xl p-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-zinc-200">⚡ โค้ด Cloudflare Worker (รองรับใส่ Header Referer/UA + สตรีมวิดีโอ)</span>
+          <button onclick="copyWorkerCode()" class="px-2.5 py-1 rounded-lg bg-accent/15 hover:bg-accent text-accent hover:text-white text-[11px] font-medium transition">
+            📋 คัดลอกโค้ด
+          </button>
+        </div>
+        <pre id="workerCodeBlock" class="text-[11px] text-zinc-400 overflow-x-auto bg-black/40 p-2.5 rounded-lg leading-relaxed">export default {
+  async fetch(req) {
+    if (req.method === "OPTIONS") {
+      return new Response(null, {
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS",
+          "Access-Control-Allow-Headers": "*"
+        }
+      });
+    }
+    const sp = new URL(req.url).searchParams;
+    const u = sp.get("url");
+    if (!u) return new Response("Missing ?url=", { status: 400 });
+    const target = new URL(u);
+    const ref = sp.get("referer") || (target.origin + "/");
+    const org = sp.get("origin") || target.origin;
+    const ua = sp.get("ua") || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    const outHeaders = new Headers({
+      "User-Agent": ua,
+      "Referer": ref,
+      "Origin": org,
+      "Accept": req.headers.get("Accept") || "*/*",
+      "Accept-Language": "en-US,en;q=0.9,th;q=0.8"
+    });
+    if (req.headers.get("Range")) outHeaders.set("Range", req.headers.get("Range"));
+
+    const res = await fetch(u, { headers: outHeaders, redirect: "follow" });
+    const h = new Headers(res.headers);
+    h.set("Access-Control-Allow-Origin", "*");
+    h.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type");
+    h.delete("X-Frame-Options");
+    h.delete("Content-Security-Policy");
+    return new Response(res.body, { status: res.status, headers: h });
+  }
+};</pre>
+      </div>
+
+      <div class="space-y-2">
+        <label class="text-xs font-medium text-zinc-300 block">User-Agent Header (ส่งผ่าน Worker Proxy)</label>
+        <input type="text" id="customUserAgentInput"
+          placeholder="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36..."
+          class="w-full bg-bg border border-borderDark rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-accent" />
+      </div>
+
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer pt-1">
+        <input type="checkbox" id="defaultProxyStream" class="accent-accent w-4 h-4 rounded" />
+        เปิดโหมดเล่นวิดีโอผ่าน Proxy + Header อัตโนมัติ (แนะนำเมื่อใช้ Custom Worker)
+      </label>
+
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer pt-1">
+        <input type="checkbox" id="rememberQuery" class="accent-accent w-4 h-4 rounded" checked />
+        จำคำค้นหาล่าสุดอัตโนมัติ
+      </label>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 rounded-xl bg-bg border border-borderDark text-xs font-medium text-zinc-300 hover:text-white">ปิด</button>
+        <button onclick="saveSettings()" class="px-4 py-2 rounded-xl bg-accent hover:bg-accentHover text-xs font-semibold text-white">บันทึกการตั้งค่า</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast แจ้งเตือน -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-zinc-900 border border-borderDark text-white px-5 py-2.5 rounded-full text-xs sm:text-sm shadow-xl opacity-0 pointer-events-none transition-opacity duration-300 z-50 max-w-[90vw] truncate"></div>
+
+  <script>
+    // =========================================================================
+    // 1. ข้อมูลเว็บไซต์ทั้งหมด (คงรายการเดิมครบถ้วน + ระบุเว็บที่รองรับ API ตรง)
+    // =========================================================================
+    const sites = [
+      // JAV
+      { id: "missav", name: "MissAV", tag: "Tube · API", group: "tube", home: "https://missav.live", search: "https://missav.live/en/search/{q}", directApi: true },
+      { id: "javgg", name: "Javgg", tag: "JAV", group: "jav", home: "https://javgg.net", search: "https://javgg.net/?s={q}", directApi: true },
+      { id: "7mmtv", name: "7MMTV", tag: "JAV", group: "jav", home: "https://7mmtv.sx", search: "https://7mmtv.sx/en/searchform_search/all/index.html?search_keyword={q}", directApi: true },
+      { id: "javguru", name: "JavGuru", tag: "JAV", group: "jav", home: "https://jav.guru", search: "https://jav.guru/?s={q}", directApi: true },
+      { id: "supjav", name: "SupJav", tag: "JAV", group: "jav", home: "https://supjav.com", search: "https://supjav.com/search?q={q}", directApi: true },
+      { id: "javplayer", name: "JavPlayer", tag: "JAV", group: "jav", home: "https://javplayer.org", search: "https://javplayer.org/?s={q}", directApi: true },
+      { id: "javideo", name: "Javideo", tag: "JAV", group: "jav", home: "https://javideo.net", search: "https://javideo.net/?s={q}", directApi: true },
+      { id: "oppai", name: "OppaiStream", tag: "JAV", group: "jav", home: "https://oppaistream.com", search: "https://oppaistream.com/?s={q}", directApi: true },
+      { id: "hanime", name: "HanimeTV", tag: "Hentai · API", group: "jav", home: "https://hanime.tv", search: "https://hanime.tv/search?q={q}", directApi: true },
+      { id: "hentaicity", name: "HentaiCity", tag: "Hentai", group: "jav", home: "https://www.hentaicity.com", search: "https://www.hentaicity.com/search/?q={q}", directApi: true },
+
+      // Tubes
+      { id: "eporner", name: "EPorner", tag: "Tube · API", group: "tube", home: "https://www.eporner.com", search: "https://www.eporner.com/search/{q}/", directApi: true },
+      { id: "pornhub", name: "PornHub", tag: "Tube · API", group: "tube", home: "https://www.pornhub.com", search: "https://www.pornhub.com/video/search?search={q}", directApi: true },
+      { id: "xvideos", name: "xVideos", tag: "Tube", group: "tube", home: "https://www.xvideos.com", search: "https://www.xvideos.com/?k={q}", directApi: true },
+      { id: "xhamster", name: "xHamster", tag: "Tube", group: "tube", home: "https://xhamster.com", search: "https://xhamster.com/search/{q}", directApi: true },
+      { id: "spankbang", name: "SpankBang", tag: "Tube", group: "tube", home: "https://spankbang.com", search: "https://spankbang.com/s/{q}/", directApi: true },
+      { id: "hqporner", name: "HQPorner", tag: "Tube", group: "tube", home: "https://hqporner.com", search: "https://hqporner.com/?q={q}", directApi: true },
+      { id: "beeg", name: "Beeg", tag: "Tube", group: "tube", home: "https://beeg.com", search: "https://beeg.com/search?q={q}" },
+      { id: "youjizz", name: "YouJizz", tag: "Tube", group: "tube", home: "https://www.youjizz.com", search: "https://www.youjizz.com/search/{q}-1.html" },
+      { id: "sxyprn", name: "Sxyprn", tag: "Tube", group: "tube", home: "https://sxyprn.com", search: "https://sxyprn.com/?s={q}" },
+      { id: "fullporner", name: "FullPorner", tag: "Tube", group: "tube", home: "https://fullporner.com", search: "https://fullporner.com/search/{q}" },
+      { id: "perfectgirls", name: "PerfectGirls", tag: "Tube", group: "tube", home: "https://www.perfectgirls.net", search: "https://www.perfectgirls.net/search/{q}/" },
+      { id: "noodlemagazine", name: "Noodle Magazine", tag: "Tube", group: "tube", home: "https://noodlemagazine.com", search: "https://noodlemagazine.com/search/{q}", directApi: true },
+      { id: "watchporn", name: "WatchPorn", tag: "Tube", group: "tube", home: "https://www.watchporn.to", search: "https://www.watchporn.to/?s={q}" },
+      { id: "allpornstream", name: "AllPornStream", tag: "Tube", group: "tube", home: "https://allpornstream.com", search: "https://allpornstream.com/?s={q}" },
+      { id: "xpaja", name: "Xpaja", tag: "Tube", group: "tube", home: "https://www.xpaja.net", search: "https://www.xpaja.net/?s={q}" },
+      { id: "yesporn", name: "YesPorn", tag: "Tube", group: "tube", home: "https://yesporn.vip", search: "https://yesporn.vip/?s={q}" },
+      { id: "youperv", name: "YouPerv", tag: "Tube", group: "tube", home: "https://youperv.com", search: "https://youperv.com/?s={q}" },
+      { id: "perverzija", name: "Perverzija", tag: "Tube", group: "tube", home: "https://perverzija.com", search: "https://perverzija.com/?s={q}" },
+      { id: "pornslash", name: "Pornslash", tag: "Tube", group: "tube", home: "https://pornslash.com", search: "https://pornslash.com/?s={q}" },
+      { id: "pimpbunny", name: "PimpBunny", tag: "Tube", group: "tube", home: "https://pimpbunny.com", search: "https://pimpbunny.com/?s={q}" },
+      { id: "freepornvideos", name: "Free Porn Videos", tag: "Tube", group: "tube", home: "https://www.freepornvideos.xxx", search: "https://www.freepornvideos.xxx/?s={q}" },
+      { id: "onscreens", name: "OnScreens", tag: "Tube", group: "tube", home: "https://onscreens.me", search: "https://onscreens.me/?s={q}" },
+      { id: "pornwatch", name: "PornWatch", tag: "Tube", group: "tube", home: "https://pornwatch.ws", search: "https://pornwatch.ws/?s={q}" },
+      { id: "ultrathots", name: "UltraThots", tag: "Tube", group: "tube", home: "https://ultrathots.com", search: "https://ultrathots.com/?s={q}" },
+      { id: "xnalgas", name: "XNalgas", tag: "Latina", group: "tube", home: "https://xnalgas.com", search: "https://xnalgas.com/?s={q}" },
+      { id: "pornocarioca", name: "Pornocarioca", tag: "BR", group: "tube", home: "https://pornocarioca.com", search: "https://pornocarioca.com/?s={q}" },
+      { id: "epawg", name: "ePawg", tag: "PAWG", group: "tube", home: "https://epawg.com", search: "https://epawg.com/?s={q}" },
+      { id: "max", name: "Max", tag: "Tube", group: "tube", home: "https://max.porn", search: "https://max.porn/search/{q}" },
+
+      // Short / GIF / Other
+      { id: "redgifs", name: "RedGifs", tag: "GIF · API", group: "short", home: "https://www.redgifs.com", search: "https://www.redgifs.com/gifs/{q}", directApi: true },
+      { id: "fikfap", name: "FikFap", tag: "Short", group: "short", home: "https://fikfap.com", search: "https://fikfap.com/search?q={q}" },
+      { id: "pmvhaven", name: "PMVHaven", tag: "PMV", group: "short", home: "https://pmvhaven.com", search: "https://pmvhaven.com/search?q={q}" },
+      { id: "erome", name: "Erome", tag: "Album", group: "short", home: "https://www.erome.com", search: "https://www.erome.com/search?q={q}" },
+      { id: "fyptt", name: "Fyptt", tag: "Reddit", group: "short", home: "https://fyptt.to", search: "https://fyptt.to/?s={q}" },
+
+      // Live
+      { id: "chaturbate", name: "Chaturbate", tag: "Live · API", group: "live", home: "https://chaturbate.com", search: "https://chaturbate.com/?keywords={q}", directApi: true },
+      { id: "cam4", name: "Cam4", tag: "Live", group: "live", home: "https://www.cam4.com", search: "https://www.cam4.com/search?q={q}" },
+      { id: "camsoda", name: "CamSoda", tag: "Live", group: "live", home: "https://www.camsoda.com", search: "https://www.camsoda.com/search/{q}" },
+      { id: "bongacams", name: "BongaCams", tag: "Live", group: "live", home: "https://bongacams.com", search: "https://bongacams.com/?search={q}" },
+      { id: "camwh", name: "CamWh", tag: "Live", group: "live", home: "https://camwh.com", search: "https://camwh.com/?s={q}" },
+      { id: "livecamrips", name: "LiveCamRips", tag: "LiveRip", group: "live", home: "https://livecamrips.com", search: "https://livecamrips.com/?s={q}" },
+
+      // Celeb / CN / Forum
+      { id: "xchina", name: "XChina", tag: "CN", group: "other", home: "https://xchina.co", search: "https://xchina.co/search?q={q}" },
+      { id: "rouvideo", name: "RouVIDEO", tag: "CN", group: "other", home: "https://rou.video", search: "https://rou.video/search?q={q}" },
+      { id: "aznude", name: "AZNude", tag: "Celeb", group: "other", home: "https://www.aznude.com", search: "https://www.aznude.com/search.html?q={q}" },
+      { id: "videocelebs", name: "VideoCelebs", tag: "Celeb", group: "other", home: "https://videocelebs.net", search: "https://videocelebs.net/?s={q}" },
+      { id: "cosxplay", name: "CosXPlay", tag: "Cosplay", group: "other", home: "https://cosxplay.com", search: "https://cosxplay.com/?s={q}" },
+      { id: "simpcity", name: "SimpCity", tag: "Forum", group: "other", home: "https://simpcity.su", search: "https://simpcity.su/search/?q={q}" },
+      { id: "brazzp", name: "BrazzPW", tag: "Forum", group: "other", home: "https://brazz.pw", search: "https://brazz.pw/?s={q}" }
+    ];
+
+    const groups = [
+      { id: "all", label: "ทั้งหมด" },
+      { id: "jav", label: "JAV / Hentai" },
+      { id: "tube", label: "Tube" },
+      { id: "live", label: "Live" },
+      { id: "short", label: "Short / GIF" },
+      { id: "other", label: "อื่น ๆ" }
+    ];
+
+    // =========================================================================
+    // 2. สถานะของแอป (State) และ LocalStorage Keys
+    // =========================================================================
+    const HISTORY_KEY = "vsl_history_v3";
+    const SELECTED_KEY = "vsl_selected_v3";
+    const LAST_QUERY_KEY = "vsl_last_query_v3";
+    const PROXY_KEY = "vsl_proxy_v3";
+    const CUSTOM_PROXY_KEY = "vsl_custom_proxy_v3";
+    const USER_AGENT_KEY = "vsl_ua_v3";
+    const PROXY_STREAM_KEY = "vsl_proxy_stream_v3";
+    const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    let selected = new Set();
+    let currentGroup = "all";
+    let currentView = "feed"; // 'feed' | 'iframe' | 'sites'
+    let feedLayoutMode = "mixed"; // 'mixed' | 'grouped' | 'multi-iframe'
+    let activeSourceFilter = "all";
+    let allVideos = []; // เก็บรายการวิดีโอที่ค้นหาได้ทั้งหมด
+    let siteStatuses = {}; // เก็บสถานะการโหลดของแต่ละเว็บ
+    let lastSearchedSites = []; // เก็บรายชื่อเว็บที่ใช้ค้นหาล่าสุด
+    let activeIframeSiteId = null;
+    let lastSearchedQuery = "";
+    let currentAbortController = null;
+    let redgifsToken = null; // เก็บ Token ชั่วคราวของ RedGifs API
+    const proxyFailCounts = {}; // ติดตาม Proxy ที่ล่มในเซสชันนี้เพื่อข้ามอัตโนมัติ
+
+    // สถานะของเครื่องเล่นวิดีโอและตัวสกัดลิงก์ (Player & Link Extractor)
+    let hlsInstance = null;
+    let currentModalVideo = null;
+    let currentModalSources = [];
+    let activeSourceIndex = -1;
+    let extractAbortController = null;
+    let currentSourceRetriedWithProxy = false;
+
+    // รายการ Proxy ที่รองรับทั้งแบบ JSON Wrapper และ Raw Text
+    const PROXY_PROVIDERS = [
+      {
+        id: "allorigins_get",
+        name: "AllOrigins JSON",
+        buildUrl: (u) => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}`,
+        parse: async (res) => {
+          const j = await res.json();
+          return j && typeof j.contents === "string" ? j.contents : "";
+        }
+      },
+      {
+        id: "codetabs",
+        name: "CodeTabs",
+        buildUrl: (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+        parse: async (res) => await res.text()
+      },
+      {
+        id: "corsproxy",
+        name: "CorsProxy.io",
+        buildUrl: (u) => `https://corsproxy.io/?${encodeURIComponent(u)}`,
+        parse: async (res) => await res.text()
+      },
+      {
+        id: "allorigins_raw",
+        name: "AllOrigins Raw",
+        buildUrl: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+        parse: async (res) => await res.text()
+      },
+      {
+        id: "cors_eu",
+        name: "CORS.eu.org",
+        buildUrl: (u) => `https://cors.eu.org/${u}`,
+        parse: async (res) => await res.text()
+      }
+    ];
+
+    // =========================================================================
+    // 3. ฟังก์ชันเริ่มต้นและจัดการข้อมูล LocalStorage
+    // =========================================================================
+    function init() {
+      loadSelected();
+      loadSettings();
+      renderGroupTabs();
+      renderSites();
+      renderHistory();
+      renderQuickHistory();
+      updateCount();
+
+      const queryInput = document.getElementById("query");
+      if (document.getElementById("rememberQuery").checked) {
+        const last = localStorage.getItem(LAST_QUERY_KEY);
+        if (last) {
+          queryInput.value = last;
+          document.getElementById("clearQueryBtn").classList.remove("hidden");
+        }
+      }
+
+      queryInput.addEventListener("input", () => {
+        document.getElementById("clearQueryBtn").classList.toggle("hidden", !queryInput.value);
+      });
+
+      queryInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") doSearch(false);
+      });
+    }
+
+    function loadSelected() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SELECTED_KEY) || "[]");
+        selected = new Set(saved);
+      } catch {
+        selected = new Set();
+      }
+      if (selected.size === 0) {
+        selectRecommended(false);
+      }
+    }
+
+    function saveSelected() {
+      localStorage.setItem(SELECTED_KEY, JSON.stringify([...selected]));
+      updateCount();
+    }
+
+    function selectRecommended(showMsg = true) {
+      selected = new Set(["eporner", "redgifs", "hanime", "pornhub", "chaturbate", "xvideos", "javguru", "javgg"]);
+      saveSelected();
+      renderSites();
+      if (showMsg) showToast("เลือกกลุ่มเว็บแนะนำแล้ว (8 เว็บ · เน้น API ตรง)");
+    }
+
+    function loadSettings() {
+      let savedProxy = localStorage.getItem(PROXY_KEY) || "allorigins_get";
+      // รองรับค่าเก่าที่เคยบันทึกเป็น URL เต็ม
+      if (savedProxy.startsWith("http")) savedProxy = "allorigins_get";
+      const savedCustom = localStorage.getItem(CUSTOM_PROXY_KEY) || "";
+      const savedUa = localStorage.getItem(USER_AGENT_KEY) || DEFAULT_USER_AGENT;
+      const savedProxyStream = localStorage.getItem(PROXY_STREAM_KEY) === "1";
+
+      document.getElementById("proxySelect").value = savedProxy;
+      document.getElementById("customProxyInput").value = savedCustom;
+      document.getElementById("customUserAgentInput").value = savedUa;
+      document.getElementById("defaultProxyStream").checked = savedProxyStream;
+      document.getElementById("useProxyStreamToggle").checked = savedProxyStream;
+      toggleCustomProxyInput();
+    }
+
+    // สร้าง URL สำหรับสตรีมวิดีโอ/ดึงข้อมูลผ่าน Proxy พร้อมแนบ Header (Referer, Origin, User-Agent)
+    function buildCustomWorkerUrl(targetUrl, refererUrl = "") {
+      const customUrl = document.getElementById("customProxyInput").value.trim();
+      if (!customUrl) return "";
+      const ua = document.getElementById("customUserAgentInput").value.trim() || DEFAULT_USER_AGENT;
+      let ref = refererUrl;
+      let org = "";
+      try {
+        const u = new URL(ref || targetUrl);
+        if (!ref) ref = u.origin + "/";
+        org = u.origin;
+      } catch {}
+      const sep = customUrl.includes("?") ? (customUrl.endsWith("=") ? "" : "&url=") : "?url=";
+      const base = customUrl.endsWith("=") ? customUrl + encodeURIComponent(targetUrl) : customUrl + sep + encodeURIComponent(targetUrl);
+      return `${base}&referer=${encodeURIComponent(ref)}&origin=${encodeURIComponent(org)}&ua=${encodeURIComponent(ua)}`;
+    }
+
+    function buildProxyStreamUrl(mediaUrl, refererUrl = "") {
+      const selectedId = document.getElementById("proxySelect").value;
+      const customUrl = document.getElementById("customProxyInput").value.trim();
+      if (customUrl && (selectedId === "custom" || customUrl.startsWith("http"))) {
+        return buildCustomWorkerUrl(mediaUrl, refererUrl);
+      }
+      // ทางเลือกสำรองหากยังไม่ได้ตั้งค่า Cloudflare Worker ส่วนตัว
+      return `https://corsproxy.io/?${encodeURIComponent(mediaUrl)}`;
+    }
+
+    function getOrderedProxies(refererUrl = "") {
+      const selectedId = document.getElementById("proxySelect").value;
+      const customUrl = document.getElementById("customProxyInput").value.trim();
+      const list = [];
+
+      if (selectedId === "custom" && customUrl) {
+        list.push({
+          id: "custom",
+          name: "Custom Proxy",
+          buildUrl: (u) => buildCustomWorkerUrl(u, refererUrl),
+          parse: async (res) => await res.text()
+        });
+      }
+
+      const primary = PROXY_PROVIDERS.find(p => p.id === selectedId);
+      if (primary) list.push(primary);
+
+      // เรียง Proxy สำรองตามจำนวนครั้งที่ล้มเหลว (ตัวที่ยังใช้งานได้ดีขึ้นก่อน)
+      const others = PROXY_PROVIDERS
+        .filter(p => p.id !== selectedId)
+        .sort((a, b) => (proxyFailCounts[a.id] || 0) - (proxyFailCounts[b.id] || 0));
+
+      return [...list, ...others];
+    }
+
+    function copyWorkerCode() {
+      const text = document.getElementById("workerCodeBlock").textContent;
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast("คัดลอกโค้ด Cloudflare Worker แล้ว");
+      } catch {
+        showToast("ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาลากคลุมคัดลอกเอง");
+      }
+      document.body.removeChild(ta);
+    }
+
+    function toggleCustomProxyInput() {
+      const isCustom = document.getElementById("proxySelect").value === "custom";
+      document.getElementById("customProxyWrap").classList.toggle("hidden", !isCustom);
+    }
+
+    function openSettingsModal() {
+      document.getElementById("settingsModal").classList.remove("hidden");
+    }
+
+    function closeSettingsModal() {
+      document.getElementById("settingsModal").classList.add("hidden");
+    }
+
+    function saveSettings() {
+      localStorage.setItem(PROXY_KEY, document.getElementById("proxySelect").value);
+      localStorage.setItem(CUSTOM_PROXY_KEY, document.getElementById("customProxyInput").value.trim());
+      localStorage.setItem(USER_AGENT_KEY, document.getElementById("customUserAgentInput").value.trim() || DEFAULT_USER_AGENT);
+      const defProxyStream = document.getElementById("defaultProxyStream").checked;
+      localStorage.setItem(PROXY_STREAM_KEY, defProxyStream ? "1" : "0");
+      document.getElementById("useProxyStreamToggle").checked = defProxyStream;
+      closeSettingsModal();
+      showToast("บันทึกการตั้งค่า Proxy และ Header แล้ว");
+    }
+
+    // =========================================================================
+    // 4. การสลับมุมมอง (View Switcher)
+    // =========================================================================
+    function switchView(view) {
+      currentView = view;
+      document.getElementById("viewFeed").classList.toggle("hidden", view !== "feed");
+      document.getElementById("viewIframe").classList.toggle("hidden", view !== "iframe");
+      document.getElementById("viewSites").classList.toggle("hidden", view !== "sites");
+
+      const tabs = {
+        feed: document.getElementById("tabFeed"),
+        iframe: document.getElementById("tabIframe"),
+        sites: document.getElementById("tabSites")
+      };
+
+      Object.entries(tabs).forEach(([key, el]) => {
+        if (key === view) {
+          el.className = "px-3 py-1.5 rounded-lg font-medium transition bg-accent text-white";
+        } else {
+          el.className = "px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white";
+        }
+      });
+
+      if (view === "iframe" && lastSearchedQuery) {
+        renderIframeTabs();
+      }
+    }
+
+    // =========================================================================
+    // 5. ระบบค้นหาและดึงรายการวิดีโอมาแสดงในแอปโดยตรง
+    // =========================================================================
+    function buildSearchUrl(template, q) {
+      return template.replace("{q}", encodeURIComponent(q));
+    }
+
+    // สลับรูปแบบการแสดงผลภายในหน้ารวมวิดีโอ (รวมสลับ / แยกหมวดตามเว็บ / รวมหน้าต่าง Iframe)
+    function setFeedLayout(mode) {
+      feedLayoutMode = mode;
+      const btns = {
+        mixed: document.getElementById("layoutMixedBtn"),
+        grouped: document.getElementById("layoutGroupedBtn"),
+        "multi-iframe": document.getElementById("layoutMultiIframeBtn")
+      };
+
+      Object.entries(btns).forEach(([key, el]) => {
+        if (!el) return;
+        el.className = key === mode
+          ? "px-3 py-1.5 rounded-lg font-medium transition bg-accent text-white"
+          : "px-3 py-1.5 rounded-lg font-medium transition text-zinc-400 hover:text-white";
+      });
+
+      renderVideoFeed();
+    }
+
+    // ฟังก์ชันควบคุมจำนวนการดึงข้อมูลพร้อมกัน (Concurrency Pool) ไม่ให้เบราว์เซอร์ค้างเมื่อค้นหาทุกเว็บ
+    async function runWithConcurrency(items, limit, worker, signal) {
+      let index = 0;
+      const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (index < items.length) {
+          if (signal.aborted) return;
+          const currentIndex = index++;
+          await worker(items[currentIndex]);
+        }
+      });
+      await Promise.allSettled(runners);
+    }
+
+    async function doSearch(searchAllSites = false) {
+      const q = document.getElementById("query").value.trim();
+      if (!q) {
+        showToast("กรุณาพิมพ์คำค้นหาก่อน");
+        document.getElementById("query").focus();
+        return;
+      }
+
+      const chosenSites = searchAllSites
+        ? [...sites]
+        : sites.filter(s => selected.has(s.id));
+
+      if (chosenSites.length === 0) {
+        showToast("กรุณาเลือกอย่างน้อย 1 เว็บไซต์ หรือกดปุ่ม 🌐 ทุกเว็บ");
+        switchView("sites");
+        return;
+      }
+
+      // ยกเลิกการค้นหาก่อนหน้าถ้ายังไม่เสร็จ
+      if (currentAbortController) {
+        currentAbortController.abort();
+      }
+      currentAbortController = new AbortController();
+      const signal = currentAbortController.signal;
+
+      lastSearchedQuery = q;
+      lastSearchedSites = chosenSites;
+      if (document.getElementById("rememberQuery").checked) {
+        localStorage.setItem(LAST_QUERY_KEY, q);
+      }
+      addHistory(q);
+
+      // หากอยู่หน้าเลือกเว็บ ให้สลับมาหน้ารายการวิดีโออัตโนมัติ
+      if (currentView === "sites") {
+        switchView("feed");
+      }
+
+      allVideos = [];
+      siteStatuses = {};
+      activeSourceFilter = "all";
+
+      chosenSites.forEach(s => {
+        siteStatuses[s.id] = { state: "loading", count: 0, msg: "รอคิว..." };
+      });
+
+      // เตรียม UI โหมด Iframe ไว้พร้อมกัน
+      activeIframeSiteId = chosenSites[0].id;
+      renderIframeTabs();
+      if (currentView === "iframe") {
+        loadSiteInIframe(activeIframeSiteId);
+      }
+
+      // เตรียม UI โหมด Feed
+      document.getElementById("feedEmptyState").classList.add("hidden");
+      document.getElementById("siteStatusBar").classList.remove("hidden");
+      document.getElementById("resultFilterBar").classList.remove("hidden");
+      document.getElementById("progressWrap").classList.remove("hidden");
+      document.getElementById("progressBar").style.width = "5%";
+      if (feedLayoutMode === "mixed") {
+        document.getElementById("videoGrid").classList.remove("hidden");
+        document.getElementById("groupedVideoContainer").classList.add("hidden");
+        document.getElementById("multiIframeGrid").classList.add("hidden");
+        document.getElementById("videoGrid").innerHTML = renderSkeletonCards(8);
+      }
+      renderSiteStatusBar(chosenSites);
+
+      let completed = 0;
+      const total = chosenSites.length;
+      document.getElementById("statusSummary").textContent =
+        `กำลังดึงวิดีโอจาก ${total} เว็บ${searchAllSites ? " (ทั้งหมด)" : ""}...`;
+
+      // ดึงข้อมูลทีละ 6 เว็บพร้อมกัน (เรียงเว็บ API ตรงขึ้นก่อนเพื่อแสดงผลทันที)
+      const orderedSites = [...chosenSites].sort((a, b) => (b.directApi ? 1 : 0) - (a.directApi ? 1 : 0));
+
+      await runWithConcurrency(orderedSites, 6, async (site) => {
+        if (signal.aborted) return;
+        siteStatuses[site.id] = { state: "loading", count: 0, msg: "กำลังดึง..." };
+        renderSiteStatusBar(chosenSites);
+
+        try {
+          let videos = [];
+          if (site.id === "eporner") {
+            videos = await fetchEpornerApi(q, signal);
+          } else if (site.id === "redgifs") {
+            videos = await fetchRedgifsApi(q, signal);
+          } else if (site.id === "hanime") {
+            videos = await fetchHanimeApi(q, signal);
+          } else if (site.id === "pornhub") {
+            videos = await fetchPornhubApi(q, signal);
+          } else if (site.id === "chaturbate") {
+            videos = await fetchChaturbateApi(q, signal);
+          } else {
+            videos = await fetchViaProxyAndParse(site, q, signal);
+          }
+
+          if (signal.aborted) return;
+
+          if (videos.length > 0) {
+            siteStatuses[site.id] = { state: "done", count: videos.length, msg: `${videos.length} วิดีโอ` };
+            allVideos.push(...videos);
+          } else {
+            siteStatuses[site.id] = { state: "empty", count: 0, msg: "ไม่พบวิดีโอ" };
+          }
+        } catch (err) {
+          if (signal.aborted) return;
+          const reason = err && err.message === "CLOUDFLARE" ? "ติด Cloudflare" : "Proxy/ถูกป้องกัน";
+          siteStatuses[site.id] = { state: "error", count: 0, msg: reason };
+        } finally {
+          if (signal.aborted) return;
+          completed++;
+          const pct = Math.round((completed / total) * 100);
+          document.getElementById("progressBar").style.width = `${pct}%`;
+          document.getElementById("statusSummary").textContent =
+            `เสร็จสิ้น ${completed}/${total} เว็บ · รวม ${allVideos.length} วิดีโอ`;
+          renderSiteStatusBar(chosenSites);
+          renderVideoFeed();
+        }
+      }, signal);
+
+      if (!signal.aborted) {
+        setTimeout(() => {
+          document.getElementById("progressWrap").classList.add("hidden");
+        }, 600);
+        if (allVideos.length === 0) {
+          showToast("ดึงรายการตรงไม่ได้ ลองกดปุ่ม '🪟 รวมหน้าต่างทุกเว็บ'");
+        } else {
+          showToast(`รวมวิดีโอทั้งหมด ${allVideos.length} รายการจากทุกเว็บแล้ว`);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5.1 ดึงข้อมูลจาก Public / Direct APIs (เร็วและเสถียรกว่าการดึง HTML)
+    // -------------------------------------------------------------------------
+    function formatSeconds(sec) {
+      const s = Math.floor(Number(sec) || 0);
+      if (s <= 0) return "";
+      const mins = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${mins}:${rem < 10 ? "0" : ""}${rem}`;
+    }
+
+    async function fetchEpornerApi(q, signal) {
+      const apiUrl = `https://www.eporner.com/api/v2/video/search/?query=${encodeURIComponent(q)}&per_page=24&page=1&thumbsize=medium&order=top-weekly&gay=1&lq=1&format=json`;
+      const res = await fetch(apiUrl, { signal });
+      if (!res.ok) throw new Error("EPorner API Error");
+      const data = await res.json();
+      if (!data.videos || !Array.isArray(data.videos)) return [];
+
+      return data.videos.map(v => ({
+        siteId: "eporner",
+        siteName: "EPorner",
+        title: v.title || "ไม่มีชื่อเรื่อง",
+        url: v.url || "",
+        embedUrl: v.embed || v.url || "",
+        thumb: v.default_thumb?.src || (v.thumbs && v.thumbs[0]?.src) || "",
+        duration: v.length_min || "",
+        views: v.views ? `${Number(v.views).toLocaleString()} views` : ""
+      }));
+    }
+
+    // RedGifs v2 API (รองรับ CORS โดยตรง ไม่ต้องผ่าน Proxy)
+    async function fetchRedgifsApi(q, signal) {
+      if (!redgifsToken) {
+        const authRes = await fetch("https://api.redgifs.com/v2/auth/temporary", { signal });
+        if (!authRes.ok) throw new Error("RedGifs Auth Error");
+        const authData = await authRes.json();
+        redgifsToken = authData.token;
+      }
+
+      const searchUrl = `https://api.redgifs.com/v2/gifs/search?search_text=${encodeURIComponent(q)}&order=trending&count=20`;
+      const res = await fetch(searchUrl, {
+        headers: { "Authorization": `Bearer ${redgifsToken}` },
+        signal
+      });
+
+      if (res.status === 401) {
+        redgifsToken = null;
+        throw new Error("RedGifs Token Expired");
+      }
+      if (!res.ok) throw new Error("RedGifs Search Error");
+
+      const data = await res.json();
+      if (!data.gifs || !Array.isArray(data.gifs)) return [];
+
+      return data.gifs.map(g => {
+        const directSources = [];
+        if (g.urls?.hd) directSources.push({ label: "MP4 · HD", url: g.urls.hd, type: "video", host: "redgifs.com" });
+        if (g.urls?.sd) directSources.push({ label: "MP4 · SD", url: g.urls.sd, type: "video", host: "redgifs.com" });
+        if (g.urls?.silent) directSources.push({ label: "MP4 · Silent", url: g.urls.silent, type: "video", host: "redgifs.com" });
+
+        return {
+          siteId: "redgifs",
+          siteName: "RedGifs",
+          title: (g.tags && g.tags.length ? g.tags.slice(0, 5).join(" · ") : g.userName || "RedGifs Clip"),
+          url: `https://www.redgifs.com/watch/${g.id}`,
+          embedUrl: `https://www.redgifs.com/ifr/${g.id}`,
+          thumb: g.urls?.thumbnail || g.urls?.poster || "",
+          duration: g.duration ? formatSeconds(g.duration) : "GIF",
+          views: g.views ? `${Number(g.views).toLocaleString()} views` : "",
+          directSources
+        };
+      });
+    }
+
+    // HanimeTV Search API (รองรับ CORS โดยตรง)
+    async function fetchHanimeApi(q, signal) {
+      const res = await fetch("https://search.htv-services.com/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          search_text: q,
+          tags: [],
+          tags_mode: "AND",
+          brands: [],
+          blacklist: [],
+          order_by: "created_at_unix",
+          ordering: "desc",
+          page: 0
+        }),
+        signal
+      });
+      if (!res.ok) throw new Error("Hanime API Error");
+      const data = await res.json();
+      const hits = typeof data.hits === "string" ? JSON.parse(data.hits) : (data.hits || []);
+
+      return hits.slice(0, 20).map(h => ({
+        siteId: "hanime",
+        siteName: "HanimeTV",
+        title: h.name || "Hanime Video",
+        url: `https://hanime.tv/videos/hentai/${h.slug}`,
+        embedUrl: `https://hanime.tv/videos/hentai/${h.slug}`,
+        thumb: h.cover_url || h.poster_url || "",
+        duration: h.duration_in_ms ? formatSeconds(h.duration_in_ms / 1000) : "",
+        views: h.views ? `${Number(h.views).toLocaleString()} views` : ""
+      }));
+    }
+
+    // PornHub Webmasters JSON API (เบากว่า HTML และได้ลิงก์ Embed ตรง)
+    async function fetchPornhubApi(q, signal) {
+      const apiUrl = `https://www.pornhub.com/webmasters/search?search=${encodeURIComponent(q)}&thumbsize=medium`;
+      try {
+        const text = await fetchTextWithFallback(apiUrl, signal, true);
+        const data = JSON.parse(text);
+        if (data.videos && Array.isArray(data.videos) && data.videos.length > 0) {
+          return data.videos.slice(0, 20).map(v => ({
+            siteId: "pornhub",
+            siteName: "PornHub",
+            title: v.title || "PornHub Video",
+            url: v.url || "",
+            embedUrl: v.video_id ? `https://www.pornhub.com/embed/${v.video_id}` : (v.url || ""),
+            thumb: v.default_thumb || v.thumb || "",
+            duration: v.duration || "",
+            views: v.views ? `${Number(v.views).toLocaleString()} views` : ""
+          }));
+        }
+      } catch {
+        // ถ้า API ไม่ผ่าน ให้ลองดึงหน้าค้นหา HTML เป็นทางเลือกสำรอง
+      }
+      const site = sites.find(s => s.id === "pornhub");
+      return await fetchViaProxyAndParse(site, q, signal);
+    }
+
+    // Chaturbate Public Online Rooms API
+    async function fetchChaturbateApi(q, signal) {
+      const cleanTag = encodeURIComponent(q.toLowerCase().replace(/\s+/g, ""));
+      const apiUrl = `https://chaturbate.com/api/public/affiliates/onlinerooms/?wm=test&client_ip=request_ip&limit=20&tag=${cleanTag}`;
+      const text = await fetchTextWithFallback(apiUrl, signal, true);
+      const data = JSON.parse(text);
+      const rooms = Array.isArray(data.results) ? data.results : (Array.isArray(data) ? data : []);
+
+      return rooms.slice(0, 20).map(r => {
+        const embedMatch = (r.iframe_embed || "").match(/src=['"]([^'"]+)['"]/i);
+        return {
+          siteId: "chaturbate",
+          siteName: "Chaturbate",
+          title: `${r.username} — ${r.room_subject || "Live Cam"}`,
+          url: r.chat_room_url || `https://chaturbate.com/${r.username}/`,
+          embedUrl: embedMatch ? embedMatch[1] : `https://chaturbate.com/embed/${r.username}/`,
+          thumb: r.image_url_360x270 || r.image_url || "",
+          duration: "LIVE",
+          views: r.num_users ? `${Number(r.num_users).toLocaleString()} คนดู` : "LIVE"
+        };
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 5.2 ดึงข้อมูลผ่าน CORS Proxy (รองรับ JSON Wrapper + สลับตัวสำรองอัตโนมัติ)
+    // -------------------------------------------------------------------------
+    function isCloudflareBlock(text) {
+      if (!text) return false;
+      return (
+        (text.includes("Just a moment...") && text.includes("_cf_chl")) ||
+        text.includes("cf-browser-verification") ||
+        text.includes("Attention Required! | Cloudflare") ||
+        text.includes("Enable JavaScript and cookies to continue")
+      );
+    }
+
+    async function fetchTextWithFallback(targetUrl, signal, tryDirectFirst = false, refererUrl = "") {
+      // ลองยิงตรงก่อนสำหรับ API ที่อาจเปิด CORS ไว้
+      if (tryDirectFirst) {
+        try {
+          const directCtrl = new AbortController();
+          const onAbort = () => directCtrl.abort();
+          signal.addEventListener("abort", onAbort, { once: true });
+          const timer = setTimeout(() => directCtrl.abort(), 4000);
+          const res = await fetch(targetUrl, { signal: directCtrl.signal, referrerPolicy: "no-referrer" });
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          if (res.ok) {
+            const text = await res.text();
+            if (text && text.length > 50 && !isCloudflareBlock(text)) return text;
+          }
+        } catch {
+          // ข้ามไปใช้ Proxy ต่อ
+        }
+      }
+
+      const proxies = getOrderedProxies(refererUrl);
+      let sawCloudflare = false;
+      let lastErr = null;
+
+      for (const proxy of proxies) {
+        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+        try {
+          const proxyUrl = proxy.buildUrl(targetUrl);
+          if (!proxyUrl) continue;
+
+          const reqCtrl = new AbortController();
+          const onAbort = () => reqCtrl.abort();
+          signal.addEventListener("abort", onAbort, { once: true });
+          const timer = setTimeout(() => reqCtrl.abort(), 9000);
+
+          const res = await fetch(proxyUrl, { signal: reqCtrl.signal, referrerPolicy: "no-referrer" });
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+
+          if (!res.ok) {
+            proxyFailCounts[proxy.id] = (proxyFailCounts[proxy.id] || 0) + 1;
+            lastErr = new Error(`HTTP ${res.status}`);
+            continue;
+          }
+
+          const text = await proxy.parse(res);
+          if (!text || text.length < 40) {
+            proxyFailCounts[proxy.id] = (proxyFailCounts[proxy.id] || 0) + 1;
+            continue;
+          }
+
+          if (isCloudflareBlock(text)) {
+            sawCloudflare = true;
+            continue;
+          }
+
+          // รีเซ็ตตัวนับเมื่อใช้งานได้สำเร็จ
+          proxyFailCounts[proxy.id] = 0;
+          return text;
+        } catch (err) {
+          if (signal.aborted) throw err;
+          proxyFailCounts[proxy.id] = (proxyFailCounts[proxy.id] || 0) + 1;
+          lastErr = err;
+        }
+      }
+
+      if (sawCloudflare) throw new Error("CLOUDFLARE");
+      throw lastErr || new Error("ALL_PROXIES_FAILED");
+    }
+
+    // แปลงลิงก์วิดีโอของเว็บดังเป็นลิงก์ Embed จริง (คืนค่าว่างหากยังไม่มีลิงก์ Embed ที่แน่นอน เพื่อให้ระบบไปสกัดจากหน้าวิดีโอ)
+    function buildSmartEmbedUrl(siteId, fullUrl) {
+      try {
+        if (siteId === "xvideos") {
+          const m = fullUrl.match(/\/video\.?([a-zA-Z0-9]+)/);
+          if (m) return `https://www.xvideos.com/embedframe/${m[1]}`;
+        } else if (siteId === "pornhub") {
+          const u = new URL(fullUrl);
+          const vk = u.searchParams.get("viewkey");
+          if (vk) return `https://www.pornhub.com/embed/${vk}`;
+        } else if (siteId === "xhamster") {
+          const m = fullUrl.match(/-([a-zA-Z0-9]+)\/?$/);
+          if (m) return `https://xhamster.com/embed/${m[1]}`;
+        } else if (siteId === "spankbang") {
+          const m = fullUrl.match(/spankbang\.com\/([a-z0-9]+)\/video\//i);
+          if (m) return `https://spankbang.com/${m[1]}/embed/`;
+        } else if (siteId === "redgifs") {
+          const m = fullUrl.match(/\/watch\/([a-zA-Z0-9]+)/);
+          if (m) return `https://www.redgifs.com/ifr/${m[1]}`;
+        } else if (siteId === "eporner") {
+          const m = fullUrl.match(/\/video-([a-zA-Z0-9]+)\//);
+          if (m) return `https://www.eporner.com/embed/${m[1]}/`;
+        }
+      } catch {}
+      return "";
+    }
+
+    // ตรวจสอบว่า URL เป็นหน้าค้นหา/หมวดหมู่/แท็ก/เมนู ไม่ใช่หน้าวิดีโอจริง
+    function isNonVideoPageUrl(fullUrl, siteHome, searchPageUrl) {
+      try {
+        const u = new URL(fullUrl);
+        const homeU = new URL(siteHome);
+        const searchU = new URL(searchPageUrl);
+
+        // ตัดหน้าแรกและหน้าค้นหาตัวเองออก
+        if (u.href === homeU.href || u.href === homeU.origin + "/") return true;
+        if (u.origin === searchU.origin && u.pathname === searchU.pathname && u.search === searchU.search) return true;
+
+        // ตัดลิงก์ที่มีพารามิเตอร์ค้นหาหรือแบ่งหน้า
+        if (u.searchParams.has("s") || u.searchParams.has("q") || u.searchParams.has("k") ||
+            u.searchParams.has("search") || u.searchParams.has("search_keyword") || u.searchParams.has("paged")) {
+          return true;
+        }
+
+        const path = u.pathname.toLowerCase();
+        // ตัดหน้าค้นหา, หมวดหมู่, แท็ก, นักแสดง, ค่าย, แบ่งหน้า, ล็อกอิน
+        if (/^\/(search|login|register|signup|account|terms|privacy|contact|dmca|about|faq|wp-login|wp-admin)(\/|$)/i.test(path)) return true;
+        if (/\/(search|page|tag|tags|genre|genres|category|categories|cat|actress|actresses|actor|actors|cast|star|stars|pornstar|pornstars|model|models|channel|channels|maker|studio|studios|label|director|release|year|trending|popular|top-rated|most-viewed|random|featured|bookmarks|playlist|playlists)(\/|$)/i.test(path)) {
+          return true;
+        }
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    async function fetchViaProxyAndParse(site, q, signal) {
+      const targetUrl = buildSearchUrl(site.search, q);
+      const html = await fetchTextWithFallback(targetUrl, signal, false, site.home + "/");
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, "text/html");
+      const results = [];
+      const seenUrls = new Set();
+
+      // 1) ลองอ่านจาก JSON-LD (VideoObject / ItemList) หากเว็บมีฝังไว้
+      const ldScripts = Array.from(doc.querySelectorAll('script[type="application/ld+json"]'));
+      for (const sc of ldScripts) {
+        try {
+          const parsed = JSON.parse(sc.textContent);
+          const list = Array.isArray(parsed) ? parsed : (parsed.itemListElement || [parsed]);
+          for (const item of list) {
+            const obj = item.item || item;
+            if (obj && (obj["@type"] === "VideoObject" || obj.thumbnailUrl) && obj.url) {
+              const fullUrl = new URL(obj.url, site.home).href;
+              if (isNonVideoPageUrl(fullUrl, site.home, targetUrl)) continue;
+              if (seenUrls.has(fullUrl)) continue;
+              seenUrls.add(fullUrl);
+              const thumb = Array.isArray(obj.thumbnailUrl) ? obj.thumbnailUrl[0] : (obj.thumbnailUrl || "");
+              const directSources = [];
+              if (obj.contentUrl && isValidHttpUrl(obj.contentUrl)) {
+                const isHls = /\.m3u8/i.test(obj.contentUrl);
+                directSources.push({ label: isHls ? "HLS · JSON-LD" : "MP4 · JSON-LD", url: obj.contentUrl, type: isHls ? "hls" : "video", host: getHostName(obj.contentUrl) });
+              }
+              results.push({
+                siteId: site.id,
+                siteName: site.name,
+                title: String(obj.name || obj.description || "Video").slice(0, 120),
+                url: fullUrl,
+                embedUrl: obj.embedUrl || buildSmartEmbedUrl(site.id, fullUrl),
+                thumb: thumb ? new URL(thumb, site.home).href : "",
+                duration: "",
+                views: "",
+                directSources
+              });
+            }
+          }
+        } catch {}
+      }
+
+      // 2) สกัดจากการ์ดวิดีโอใน DOM (เน้นพื้นที่เนื้อหาหลักก่อน เพื่อไม่ให้หลงหยิบลิงก์เมนู/ไซด์บาร์/หน้าค้นหา)
+      const mainScope = doc.querySelector("main, #main, #content, .content, .search-page, .movies-list, .videos-list, .result-item") || doc.body;
+      const anchors = Array.from((mainScope || doc).querySelectorAll("a[href]"));
+      for (const a of anchors) {
+        // ข้ามลิงก์ที่อยู่ในเมนูส่วนหัว ท้ายเว็บ หรือตัวแบ่งหน้า
+        if (a.closest("header, nav, footer, .pagination, .nav-links, .page-numbers, .menu, .navbar, .breadcrumb")) continue;
+
+        const img = a.querySelector("img");
+        const bgEl = !img ? a.querySelector("[style*='background-image'], [data-bg], [data-background]") : null;
+        if (!img && !bgEl) continue;
+
+        const rawHref = a.getAttribute("href") || "";
+        if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) continue;
+
+        let fullUrl = "";
+        try {
+          fullUrl = new URL(rawHref, site.home).href;
+        } catch {
+          continue;
+        }
+
+        if (isNonVideoPageUrl(fullUrl, site.home, targetUrl)) continue;
+        if (seenUrls.has(fullUrl)) continue;
+
+        // ดึงภาพปกจาก attribute ของ Lazy Load หรือ background-image
+        let rawThumb = "";
+        if (img) {
+          rawThumb =
+            img.getAttribute("data-src") ||
+            img.getAttribute("data-litespeed-src") ||
+            img.getAttribute("data-thumb_url") ||
+            img.getAttribute("data-original") ||
+            img.getAttribute("data-thumb") ||
+            img.getAttribute("data-lazy-src") ||
+            img.getAttribute("data-mediabook") ||
+            img.getAttribute("data-img") ||
+            img.getAttribute("src") || "";
+
+          if ((!rawThumb || rawThumb.startsWith("data:")) && img.getAttribute("srcset")) {
+            rawThumb = img.getAttribute("srcset").split(",")[0].trim().split(" ")[0];
+          }
+        } else if (bgEl) {
+          rawThumb = bgEl.getAttribute("data-bg") || bgEl.getAttribute("data-background") || "";
+          if (!rawThumb) {
+            const m = (bgEl.getAttribute("style") || "").match(/url\(['"]?([^'")]+)['"]?\)/i);
+            if (m) rawThumb = m[1];
+          }
+        }
+
+        if (!rawThumb || rawThumb.startsWith("data:image/svg") || /logo|avatar|icon|banner|flag|spacer|blank\.|ads\//i.test(rawThumb)) {
+          continue;
+        }
+
+        let fullThumb = "";
+        try {
+          fullThumb = new URL(rawThumb, site.home).href;
+        } catch {
+          continue;
+        }
+
+        // ค้นหาชื่อวิดีโอ: ดูจากลิงก์ก่อน ถ้าไม่มีให้ขยับขึ้นไปดูในกล่องการ์ดแม่ (Card Container)
+        let title =
+          a.getAttribute("title") ||
+          (img ? img.getAttribute("alt") : "") ||
+          a.textContent || "";
+        title = title.replace(/\s+/g, " ").trim();
+
+        const cardContainer = a.closest("article, li, .result-item, .thumb-block, .video-item, .video-box, .item, .post, .card, .video, [class*='thumb'], [class*='video']") || a.parentElement?.parentElement;
+
+        if (title.length < 4 && cardContainer) {
+          const titleEl = cardContainer.querySelector("h1, h2, h3, h4, .title, .video-title, .name, .data a, p a, a[title]");
+          if (titleEl) {
+            title = (titleEl.getAttribute("title") || titleEl.textContent || "").replace(/\s+/g, " ").trim();
+          }
+        }
+
+        // หากยังไม่มีชื่อ ให้สร้างชื่อจากปลายทาง URL แทนที่จะทิ้งวิดีโอไป
+        if (title.length < 3) {
+          const slug = decodeURIComponent(fullUrl.split("/").filter(Boolean).pop() || "").replace(/[-_]+/g, " ").replace(/\.html?$/i, "").trim();
+          if (slug.length >= 4) title = slug;
+          else continue;
+        }
+
+        // ค้นหาความยาววิดีโอภายในกล่องการ์ด
+        let duration = "";
+        const scopeText = (cardContainer?.textContent || a.parentElement?.textContent || "");
+        const durMatch = scopeText.match(/\b(\d{1,2}:\d{2}(?::\d{2})?|\d+\s*min)\b/i);
+        if (durMatch) duration = durMatch[1];
+
+        seenUrls.add(fullUrl);
+        results.push({
+          siteId: site.id,
+          siteName: site.name,
+          title: title.slice(0, 120),
+          url: fullUrl,
+          embedUrl: buildSmartEmbedUrl(site.id, fullUrl),
+          thumb: fullThumb,
+          duration: duration,
+          views: ""
+        });
+
+        if (results.length >= 16) break;
+      }
+
+      return results;
+    }
+
+    // =========================================================================
+    // 6. การแสดงผลรายการวิดีโอ (Video Feed / Grouped / Multi-Iframe)
+    // =========================================================================
+    function renderSkeletonCards(count = 8) {
+      return Array.from({ length: count }).map(() => `
+        <div class="bg-card border border-borderDark rounded-2xl overflow-hidden animate-pulse">
+          <div class="aspect-video bg-zinc-800"></div>
+          <div class="p-3 space-y-2">
+            <div class="h-3.5 bg-zinc-800 rounded w-5/6"></div>
+            <div class="h-3 bg-zinc-800 rounded w-2/5"></div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderSiteStatusBar(chosenSites) {
+      const bar = document.getElementById("siteStatusBar");
+      bar.innerHTML = chosenSites.map(site => {
+        const st = siteStatuses[site.id] || { state: "loading", msg: "รอ..." };
+        let badgeColor = "bg-zinc-800 text-zinc-300 border-borderDark";
+        let icon = "⏳";
+        if (st.state === "done") {
+          badgeColor = "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+          icon = "✅";
+        } else if (st.state === "empty") {
+          badgeColor = "bg-zinc-800/80 text-zinc-400 border-borderDark";
+          icon = "⚪";
+        } else if (st.state === "error") {
+          badgeColor = "bg-amber-500/15 text-amber-400 border-amber-500/30";
+          icon = "⚠️";
+        }
+
+        return `
+          <button onclick="openSiteInIframeView('${site.id}')" title="คลิกเพื่อเปิดหน้าค้นหาของ ${escapeAttr(site.name)} ในโหมด Iframe"
+            class="shrink-0 px-3 py-1.5 rounded-full border text-xs flex items-center gap-1.5 transition hover:brightness-125 ${badgeColor}">
+            <span>${icon}</span>
+            <span class="font-medium">${escapeHtml(site.name)}</span>
+            <span class="opacity-80">· ${escapeHtml(st.msg)}</span>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function setSourceFilter(siteId) {
+      activeSourceFilter = siteId;
+      renderVideoFeed();
+    }
+
+    function buildVideoCardHtml(v, originalIndex) {
+      const safeThumb = isValidHttpUrl(v.thumb) ? escapeAttr(v.thumb) : "https://placehold.co/480x270/1a1a22/9a9aab?text=No+Preview";
+      const safeTitle = escapeHtml(v.title);
+      const safeSite = escapeHtml(v.siteName);
+      const safeDuration = escapeHtml(v.duration || "");
+      const safeViews = escapeHtml(v.views || "");
+      const hasDirect = Array.isArray(v.directSources) && v.directSources.length > 0;
+
+      return `
+        <article onclick="openPlayerModal(${originalIndex})"
+          class="group bg-card hover:bg-cardHover border border-borderDark hover:border-accent/60 rounded-2xl overflow-hidden cursor-pointer transition flex flex-col">
+          <div class="relative aspect-video bg-zinc-900 overflow-hidden">
+            <img src="${safeThumb}" alt="${safeTitle}" loading="lazy" referrerpolicy="no-referrer"
+              onerror="this.onerror=null;this.src='https://placehold.co/480x270/1a1a22/9a9aab?text=No+Preview';"
+              class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+            <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-[11px] font-semibold text-white">
+              ${safeSite}
+            </span>
+            ${hasDirect ? `<span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-emerald-500/90 text-[10px] font-semibold text-white">MP4</span>` : ""}
+            ${safeDuration ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[11px] font-medium text-zinc-100">${safeDuration}</span>` : ""}
+          </div>
+          <div class="p-3 flex-1 flex flex-col justify-between gap-1.5">
+            <h3 class="text-xs sm:text-sm font-medium text-zinc-100 group-hover:text-accent transition line-clamp-2 leading-snug">
+              ${safeTitle}
+            </h3>
+            ${safeViews ? `<div class="text-[11px] text-zinc-400">${safeViews}</div>` : ""}
+          </div>
+        </article>
+      `;
+    }
+
+    // สลับเรียงวิดีโอจากทุกเว็บ (Round-Robin) เพื่อไม่ให้กองรวมเฉพาะเว็บแรกที่โหลดเสร็จ
+    function interleaveVideosBySite(videosWithIndex) {
+      const buckets = new Map();
+      videosWithIndex.forEach(entry => {
+        const key = entry.video.siteId;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(entry);
+      });
+      const result = [];
+      let added = true;
+      let round = 0;
+      while (added) {
+        added = false;
+        for (const list of buckets.values()) {
+          if (round < list.length) {
+            result.push(list[round]);
+            added = true;
+          }
+        }
+        round++;
+      }
+      return result;
+    }
+
+    function renderVideoFeed() {
+      const grid = document.getElementById("videoGrid");
+      const groupedBox = document.getElementById("groupedVideoContainer");
+      const multiIframeBox = document.getElementById("multiIframeGrid");
+      const filterChips = document.getElementById("sourceFilterChips");
+      const totalLabel = document.getElementById("totalVideosLabel");
+
+      // นับจำนวนวิดีโอแยกตามแต่ละเว็บเพื่อสร้างปุ่มกรอง
+      const countsBySite = {};
+      allVideos.forEach(v => {
+        countsBySite[v.siteId] = (countsBySite[v.siteId] || 0) + 1;
+      });
+      const activeSitesWithVideos = Object.keys(countsBySite);
+
+      filterChips.innerHTML = [
+        `<button onclick="setSourceFilter('all')" class="shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition ${
+          activeSourceFilter === "all"
+            ? "bg-accent text-white border-accent"
+            : "bg-card text-zinc-300 border-borderDark hover:border-zinc-500"
+        }">ทั้งหมด (${allVideos.length})</button>`,
+        ...activeSitesWithVideos.map(sid => {
+          const siteObj = sites.find(s => s.id === sid);
+          const name = siteObj ? siteObj.name : sid;
+          const isAct = activeSourceFilter === sid;
+          return `
+            <button onclick="setSourceFilter('${sid}')" class="shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition ${
+              isAct
+                ? "bg-accent text-white border-accent"
+                : "bg-card text-zinc-300 border-borderDark hover:border-zinc-500"
+            }">${escapeHtml(name)} (${countsBySite[sid]})</button>
+          `;
+        })
+      ].join("");
+
+      totalLabel.textContent = `แสดง ${allVideos.length} วิดีโอ จาก ${activeSitesWithVideos.length} เว็บ`;
+
+      // กรณีโหมดรวมหน้าต่างทุกเว็บ (Multi-Iframe)
+      if (feedLayoutMode === "multi-iframe") {
+        grid.classList.add("hidden");
+        groupedBox.classList.add("hidden");
+        multiIframeBox.classList.remove("hidden");
+        renderMultiIframeGrid();
+        return;
+      }
+
+      multiIframeBox.classList.add("hidden");
+
+      const indexedVideos = allVideos
+        .map((video, idx) => ({ video, idx }))
+        .filter(item => activeSourceFilter === "all" || item.video.siteId === activeSourceFilter);
+
+      if (indexedVideos.length === 0) {
+        grid.classList.remove("hidden");
+        groupedBox.classList.add("hidden");
+        const isStillLoading = Object.values(siteStatuses).some(st => st.state === "loading");
+        if (isStillLoading) {
+          grid.innerHTML = renderSkeletonCards(8);
+        } else {
+          grid.innerHTML = `
+            <div class="col-span-full bg-card border border-borderDark rounded-2xl p-8 text-center">
+              <div class="text-3xl mb-2">📭</div>
+              <p class="text-sm text-zinc-300 font-medium">ยังไม่มีรายการวิดีโอที่ดึงได้โดยตรง</p>
+              <p class="text-xs text-zinc-500 mt-1">บางเว็บอาจติด Cloudflare ลองสลับไปใช้โหมด <b>🪟 รวมหน้าต่างทุกเว็บ</b> หรือ <b>🖥️ เว็บในแอป (Iframe)</b></p>
+            </div>
+          `;
+        }
+        return;
+      }
+
+      if (feedLayoutMode === "grouped") {
+        grid.classList.add("hidden");
+        groupedBox.classList.remove("hidden");
+
+        const grouped = new Map();
+        indexedVideos.forEach(item => {
+          const sid = item.video.siteId;
+          if (!grouped.has(sid)) grouped.set(sid, { siteName: item.video.siteName, items: [] });
+          grouped.get(sid).items.push(item);
+        });
+
+        groupedBox.innerHTML = Array.from(grouped.entries()).map(([sid, group]) => `
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between border-b border-borderDark pb-1.5">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-accent"></span>
+                <span>${escapeHtml(group.siteName)}</span>
+                <span class="text-xs font-normal text-zinc-400">(${group.items.length} วิดีโอ)</span>
+              </h3>
+              <button onclick="openSiteInIframeView('${sid}')" class="text-xs text-accent hover:underline">เปิดหน้าเว็บนี้ ↗</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              ${group.items.map(it => buildVideoCardHtml(it.video, it.idx)).join("")}
+            </div>
+          </div>
+        `).join("");
+      } else {
+        groupedBox.classList.add("hidden");
+        grid.classList.remove("hidden");
+        const displayList = activeSourceFilter === "all" ? interleaveVideosBySite(indexedVideos) : indexedVideos;
+        grid.innerHTML = displayList.map(it => buildVideoCardHtml(it.video, it.idx)).join("");
+      }
+    }
+
+    function renderMultiIframeGrid() {
+      const box = document.getElementById("multiIframeGrid");
+      const targetSites = (lastSearchedSites.length > 0 ? lastSearchedSites : sites.filter(s => selected.has(s.id)))
+        .filter(s => activeSourceFilter === "all" || s.id === activeSourceFilter)
+        .slice(0, 12);
+
+      const q = lastSearchedQuery || document.getElementById("query").value.trim();
+
+      if (targetSites.length === 0) {
+        box.innerHTML = `<div class="col-span-full text-center text-xs text-zinc-400 py-8">ยังไม่ได้เลือกเว็บไซต์</div>`;
+        return;
+      }
+
+      box.innerHTML = targetSites.map(site => {
+        const url = q ? buildSearchUrl(site.search, q) : site.home;
+        return `
+          <div class="bg-card border border-borderDark rounded-2xl overflow-hidden flex flex-col h-[520px]">
+            <div class="px-3 py-2 border-b border-borderDark flex items-center justify-between gap-2 bg-bg/60">
+              <span class="text-xs font-semibold text-white truncate">${escapeHtml(site.name)}</span>
+              <a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer"
+                class="text-[11px] text-accent hover:underline shrink-0">เปิดหน้าเต็ม ↗</a>
+            </div>
+            <iframe src="${escapeAttr(url)}" loading="lazy" referrerpolicy="no-referrer"
+              class="w-full flex-1 border-0 bg-white"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"></iframe>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // =========================================================================
+    // 7. หน้าต่างเล่นวิดีโอในแอป (HTML5 Video / HLS.js / Embed + ดึงลิงก์ทั้งหมด)
+    // =========================================================================
+    function inferQualityLabel(url, context = "") {
+      const text = `${url} ${context}`.toLowerCase();
+      if (/2160p|4k|uhd/.test(text)) return "4K";
+      if (/1440p|2k/.test(text)) return "1440p";
+      if (/1080p|fhd/.test(text)) return "1080p";
+      if (/720p/.test(text)) return "720p";
+      if (/480p/.test(text)) return "480p";
+      if (/360p/.test(text)) return "360p";
+      if (/240p/.test(text)) return "240p";
+      if (/high|hd/.test(text)) return "HD";
+      if (/low|sd|mobile/.test(text)) return "SD";
+      return "";
+    }
+
+    function normalizeExtractedUrl(raw, baseUrl) {
+      if (!raw) return "";
+      let cleaned = String(raw)
+        .replace(/\\\//g, "/")
+        .replace(/\\u0026/gi, "&")
+        .replace(/&amp;/gi, "&")
+        .trim();
+      if (cleaned.startsWith("//")) cleaned = "https:" + cleaned;
+      try {
+        const u = new URL(cleaned, baseUrl);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+        return u.href;
+      } catch {
+        return "";
+      }
+    }
+
+    function getHostName(url) {
+      try {
+        return new URL(url).hostname.replace(/^www\./, "");
+      } catch {
+        return "";
+      }
+    }
+
+    // สกัดลิงก์วิดีโอทั้งหมด (.m3u8, .mp4, .webm และ iframe player รวมถึง DooPlay/WordPress อย่าง JavGG) จากหน้าเว็บวิดีโอ
+    async function extractVideoLinksFromPage(video, signal) {
+      const found = [];
+      const seen = new Set();
+
+      const addCandidate = (rawUrl, type, customLabel = "", context = "") => {
+        const url = normalizeExtractedUrl(rawUrl, video.url);
+        if (!url || seen.has(url)) return;
+        // ไม่ดึง URL หน้าเว็บเดิมกลับมาเป็น embed
+        if (url === video.url || url === video.url + "/") return;
+        // กรองลิงก์โฆษณา / ตัวนับ / ไฟล์ภาพตัวอย่างขนาดเล็ก
+        if (/(doubleclick|googlesyndication|googletagmanager|exoclick|juicyads|trafficjunky|recaptcha|facebook\.com\/plugins|twitter\.com\/widgets|disqus\.com|chatango|gravatar)/i.test(url)) return;
+        if (type !== "iframe" && /(thumb|preview|sprite|poster|teaser|banner)/i.test(url) && !/\.m3u8/i.test(url)) return;
+
+        seen.add(url);
+        const host = getHostName(url);
+        const quality = inferQualityLabel(url, context);
+        let label = customLabel;
+        if (!label) {
+          const extTag = type === "hls" ? "HLS (M3U8)" : type === "video" ? "MP4/Video" : "Player";
+          label = quality ? `${extTag} · ${quality}` : `${extTag}${host ? ` (${host})` : ""}`;
+        }
+        found.push({ label, url, type, quality, host });
+      };
+
+      const pagesToScan = [video.url];
+      if (video.embedUrl && video.embedUrl !== video.url) {
+        pagesToScan.push(video.embedUrl);
+      }
+
+      const siteObj = sites.find(s => s.id === video.siteId);
+      const refUrl = (siteObj ? siteObj.home + "/" : video.url);
+
+      for (const pageUrl of pagesToScan) {
+        if (signal.aborted) break;
+        let html = "";
+        try {
+          html = await fetchTextWithFallback(pageUrl, signal, false, refUrl);
+        } catch {
+          continue;
+        }
+        if (!html) continue;
+
+        // 1) รูปแบบเฉพาะของ xVideos / HTML5Player ยอดนิยม
+        const xHigh = html.match(/setVideoUrlHigh\(\s*['"]([^'"]+)['"]\s*\)/i);
+        if (xHigh) addCandidate(xHigh[1], "video", "MP4 · High", "high");
+        const xLow = html.match(/setVideoUrlLow\(\s*['"]([^'"]+)['"]\s*\)/i);
+        if (xLow) addCandidate(xLow[1], "video", "MP4 · Low", "low");
+        const xHls = html.match(/setVideoHLS\(\s*['"]([^'"]+)['"]\s*\)/i);
+        if (xHls) addCandidate(xHls[1], "hls", "HLS · Auto (M3U8)", "hls");
+
+        // 2) สกัดไฟล์ .m3u8 (HLS Streams) จากสคริปต์และ HTML
+        const m3u8Matches = html.match(/https?:\\?\/\\?\/[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?/gi) || [];
+        m3u8Matches.forEach((m, idx) => {
+          addCandidate(m, "hls", "", `m3u8_${idx}`);
+        });
+
+        // 3) สกัดไฟล์ .mp4 / .webm จากสคริปต์และ JSON
+        const mp4Matches = html.match(/https?:\\?\/\\?\/[^\s"'<>\\]+\.(?:mp4|webm)(?:\?[^\s"'<>\\]*)?/gi) || [];
+        mp4Matches.forEach((m) => {
+          addCandidate(m, "video", "", m);
+        });
+
+        // 4) สกัดลิงก์ Player โฮสต์ยอดนิยมที่ฝังอยู่ในสคริปต์ (เช่น JavGG, JavGuru, WordPress JAV)
+        const embedHostRegex = /https?:\\?\/\\?\/(?:[a-z0-9-]+\.)?(?:streamwish|filemoon|dood|d000d|ds2play|voe|mixdrop|streamtape|vidhide|lulustream|luluvdo|turbovid|vtube|emturbo|javlion|javgg|streamhg|wishfast|earnvids|rpmvid|vidguard|vembed|embedrise|mp4upload|uqload|upstream|ok\.ru|fembed|sbembed|watchsb|alions|filelions|strcloud|javplayer)\.[a-z]{2,10}\/[^\s"'<>\\]+/gi;
+        const hostMatches = html.match(embedHostRegex) || [];
+        hostMatches.forEach((m, idx) => {
+          const clean = normalizeExtractedUrl(m, pageUrl);
+          if (clean && !/\.(jpg|jpeg|png|webp|gif|css|js)(\?|$)/i.test(clean)) {
+            const h = getHostName(clean);
+            addCandidate(clean, "iframe", `Player ${idx + 1} (${h})`);
+          }
+        });
+
+        // 5) สกัดจากแท็ก DOM (<video>, <source>, <iframe> และ DooPlay Server Tabs)
+        try {
+          const doc = new DOMParser().parseFromString(html, "text/html");
+
+          doc.querySelectorAll("video[src], video source[src]").forEach(el => {
+            const src = el.getAttribute("src") || "";
+            const labelAttr = el.getAttribute("label") || el.getAttribute("title") || el.getAttribute("data-res") || "";
+            const isHls = /\.m3u8/i.test(src) || /mpegurl/i.test(el.getAttribute("type") || "");
+            addCandidate(src, isHls ? "hls" : "video", labelAttr ? `${isHls ? "HLS" : "MP4"} · ${labelAttr}` : "", labelAttr);
+          });
+
+          // รองรับ iframe ที่มี lazy-load ทุกแบบ (src, data-src, data-lazy-src, data-litespeed-src)
+          doc.querySelectorAll("iframe").forEach((ifr, i) => {
+            const src =
+              ifr.getAttribute("data-src") ||
+              ifr.getAttribute("data-lazy-src") ||
+              ifr.getAttribute("data-litespeed-src") ||
+              ifr.getAttribute("src") || "";
+            if (!src || src === "about:blank" || src.startsWith("javascript:")) return;
+            const host = getHostName(normalizeExtractedUrl(src, pageUrl));
+            addCandidate(src, "iframe", `Player ${i + 1}${host ? ` (${host})` : ""}`);
+          });
+
+          // รองรับธีม WordPress DooPlay (เช่น javgg.net) ที่ดึงลิงก์ Player ผ่าน REST API: /wp-json/dooplayer/v2/{post}/{type}/{nume}
+          const dooOptions = Array.from(doc.querySelectorAll("[data-post][data-nume]")).slice(0, 5);
+          if (dooOptions.length > 0 && !signal.aborted) {
+            const origin = new URL(pageUrl).origin;
+            await Promise.allSettled(dooOptions.map(async (opt, idx) => {
+              const postId = opt.getAttribute("data-post");
+              const nume = opt.getAttribute("data-nume");
+              const dtype = opt.getAttribute("data-type") || "movie";
+              if (!postId || !nume || nume === "trailer") return;
+              const serverTitle = (opt.textContent || `Server ${idx + 1}`).replace(/\s+/g, " ").trim().slice(0, 24);
+              try {
+                const apiJson = await fetchTextWithFallback(`${origin}/wp-json/dooplayer/v2/${postId}/${dtype}/${nume}`, signal, false, pageUrl);
+                const parsed = JSON.parse(apiJson);
+                if (parsed && parsed.embed_url) {
+                  const isHls = /\.m3u8/i.test(parsed.embed_url);
+                  const isMp4 = /\.(mp4|webm)(\?|$)/i.test(parsed.embed_url);
+                  const t = isHls ? "hls" : isMp4 ? "video" : "iframe";
+                  addCandidate(parsed.embed_url, t, `${serverTitle} (${getHostName(parsed.embed_url) || "Player"})`);
+                }
+              } catch {}
+            }));
+          }
+        } catch {}
+
+        // หากหน้าแรกเจอลิงก์ไฟล์วิดีโอตรงแล้ว ไม่จำเป็นต้องดึงหน้า Embed ซ้ำ
+        if (found.some(f => f.type === "hls" || f.type === "video")) break;
+      }
+
+      // จัดเรียงให้ไฟล์วิดีโอตรง (MP4 / HLS) ขึ้นก่อน Player Embed
+      const rank = { video: 0, hls: 1, iframe: 2 };
+      found.sort((a, b) => (rank[a.type] ?? 3) - (rank[b.type] ?? 3));
+      return found;
+    }
+
+    function openPlayerModal(index) {
+      const video = allVideos[index];
+      if (!video) return;
+
+      closePlayerModal(false);
+      currentModalVideo = video;
+      currentModalSources = [];
+      activeSourceIndex = -1;
+
+      document.getElementById("modalSiteBadge").textContent = video.siteName;
+      document.getElementById("modalTitle").textContent = video.title;
+      document.getElementById("modalExternalBtn").href = isValidHttpUrl(video.url) ? video.url : "#";
+      document.getElementById("playerModal").classList.remove("hidden");
+
+      // กำหนดค่า Referer Header เริ่มต้นตามโดเมนต้นทางของวิดีโอ
+      try {
+        const siteObj = sites.find(s => s.id === video.siteId);
+        document.getElementById("playerRefererInput").value = siteObj ? (siteObj.home + "/") : (new URL(video.url).origin + "/");
+      } catch {
+        document.getElementById("playerRefererInput").value = "";
+      }
+      document.getElementById("useProxyStreamToggle").checked = localStorage.getItem(PROXY_STREAM_KEY) === "1";
+
+      // เพิ่มลิงก์ที่มีอยู่แล้ว (เฉพาะ Direct MP4 จาก API หรือ Embed Player จริง)
+      if (Array.isArray(video.directSources)) {
+        video.directSources.forEach(s => {
+          if (isValidHttpUrl(s.url)) currentModalSources.push({ ...s });
+        });
+      }
+      if (isValidHttpUrl(video.embedUrl) && video.embedUrl !== video.url) {
+        currentModalSources.push({
+          label: `Player หลัก (${getHostName(video.embedUrl) || video.siteName})`,
+          url: video.embedUrl,
+          type: "iframe",
+          host: getHostName(video.embedUrl)
+        });
+      }
+
+      // เพิ่มหน้าเว็บต้นฉบับไว้เป็นทางเลือกสุดท้าย (Fallback) ไม่เปิดทับ Player
+      if (isValidHttpUrl(video.url)) {
+        currentModalSources.push({
+          label: `🌐 หน้าเว็บต้นฉบับ (${video.siteName})`,
+          url: video.url,
+          type: "iframe",
+          isWebpage: true,
+          host: getHostName(video.url)
+        });
+      }
+
+      renderSourceOptions();
+
+      // หากมีลิงก์วิดีโอตรงหรือ Player Embed อยู่แล้ว ให้เล่นทันที
+      // แต่ถ้ามีแค่หน้าเว็บต้นฉบับ (เช่น javgg.net) ให้รอสกัดลิงก์ Player ก่อน เพื่อไม่ให้เปิดหน้าเว็บขึ้นมาบัง
+      if (currentModalSources.length > 0 && !currentModalSources[0].isWebpage) {
+        playSourceByIndex(0);
+      } else {
+        showPlayerOverlay("🔍", `กำลังสกัดลิงก์วิดีโอและตัวเล่น (Player) จาก ${video.siteName}...`);
+      }
+
+      startLinkExtraction(video);
+    }
+
+    async function startLinkExtraction(video) {
+      if (extractAbortController) extractAbortController.abort();
+      extractAbortController = new AbortController();
+      const signal = extractAbortController.signal;
+
+      const statusEl = document.getElementById("sourceExtractStatus");
+      statusEl.textContent = "⏳ กำลังสกัดลิงก์วิดีโอและ Player จากหน้าเว็บ...";
+
+      try {
+        const extracted = await extractVideoLinksFromPage(video, signal);
+        if (signal.aborted) return;
+
+        const existingUrls = new Set(currentModalSources.map(s => s.url));
+        const newDirects = [];
+        const newPlayers = [];
+
+        extracted.forEach(item => {
+          if (!existingUrls.has(item.url)) {
+            existingUrls.add(item.url);
+            if (item.type === "video" || item.type === "hls") newDirects.push(item);
+            else newPlayers.push(item);
+          }
+        });
+
+        const activeSrc = currentModalSources[activeSourceIndex];
+        const shouldAutoSwitch = activeSourceIndex === -1 || !activeSrc || activeSrc.isWebpage || (activeSrc.type === "iframe" && newDirects.length > 0);
+
+        // จัดลำดับใหม่: วิดีโอตรง (MP4/HLS) -> Player Embed ทั้งหมด -> หน้าเว็บต้นฉบับ (ท้ายสุด)
+        const existingNonWebpage = currentModalSources.filter(s => !s.isWebpage);
+        const existingWebpage = currentModalSources.filter(s => s.isWebpage);
+        currentModalSources = [...newDirects, ...existingNonWebpage, ...newPlayers, ...existingWebpage];
+
+        if (shouldAutoSwitch && currentModalSources.length > 0 && !currentModalSources[0].isWebpage) {
+          playSourceByIndex(0);
+          if (newDirects.length > 0) {
+            showToast(`พบลิงก์วิดีโอตรง ${newDirects.length} ลิงก์ · เล่นด้วย Player แล้ว`);
+          } else if (newPlayers.length > 0) {
+            showToast(`สกัด Player ได้ ${newPlayers.length} ตัวเลือก · พร้อมเล่นแล้ว`);
+          }
+        } else if (activeSourceIndex === -1 && currentModalSources.length > 0) {
+          // กรณีสกัดไม่ได้เลย (เว็บติด Cloudflare) ให้แจ้งเตือนพร้อมปุ่มกดเปิดหน้าเว็บสำรองเอง
+          renderSourceOptions();
+          showPlayerOverlay("⚠️", `ไม่สามารถสกัดตัวเล่นจาก ${video.siteName} ได้ (เว็บอาจติดป้องกัน) กรุณากดปุ่ม '🌐 หน้าเว็บต้นฉบับ' ด้านล่าง หรือ 'เปิดต้นฉบับ ↗'`);
+        } else {
+          renderSourceOptions();
+        }
+
+        const directCount = currentModalSources.filter(s => s.type !== "iframe").length;
+        const playerCount = currentModalSources.filter(s => s.type === "iframe" && !s.isWebpage).length;
+        statusEl.textContent = `พบทั้งหมด ${directCount + playerCount} ลิงก์เล่น (วิดีโอตรง ${directCount} · Player ${playerCount})`;
+      } catch {
+        if (!signal.aborted) {
+          statusEl.textContent = `สกัดลิงก์เพิ่มไม่สำเร็จ`;
+          if (activeSourceIndex === -1) {
+            showPlayerOverlay("⚠️", `ดึงหน้าวิดีโอไม่สำเร็จ กรุณากดปุ่ม '🌐 หน้าเว็บต้นฉบับ' ด้านล่าง หรือ 'เปิดต้นฉบับ ↗'`);
+          }
+        }
+      }
+    }
+
+    function retryExtractLinks() {
+      if (currentModalVideo) {
+        startLinkExtraction(currentModalVideo);
+      }
+    }
+
+    function onProxyStreamToggleChange() {
+      if (activeSourceIndex >= 0) {
+        playSourceByIndex(activeSourceIndex, true);
+      }
+    }
+
+    function reloadCurrentSourceWithHeaders() {
+      document.getElementById("useProxyStreamToggle").checked = true;
+      if (activeSourceIndex >= 0) {
+        playSourceByIndex(activeSourceIndex, true);
+        showToast("โหลดวิดีโอใหม่พร้อม Header Referer แล้ว");
+      }
+    }
+
+    function showPlayerOverlay(icon, message) {
+      document.getElementById("playerOverlayIcon").textContent = icon;
+      document.getElementById("playerOverlayText").textContent = message;
+      document.getElementById("playerOverlayMsg").classList.remove("hidden");
+    }
+
+    function destroyActivePlayer() {
+      if (hlsInstance) {
+        try { hlsInstance.destroy(); } catch {}
+        hlsInstance = null;
+      }
+      const videoEl = document.getElementById("modalVideo");
+      videoEl.onerror = null;
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      videoEl.load();
+      videoEl.classList.add("hidden");
+
+      const iframeEl = document.getElementById("modalIframe");
+      iframeEl.src = "about:blank";
+      iframeEl.classList.add("hidden");
+
+      document.getElementById("playerOverlayMsg").classList.add("hidden");
+    }
+
+    function playSourceByIndex(idx, manualReload = false) {
+      const source = currentModalSources[idx];
+      if (!source) return;
+
+      activeSourceIndex = idx;
+      if (!manualReload) currentSourceRetriedWithProxy = false;
+      destroyActivePlayer();
+      renderSourceOptions();
+
+      const useProxy = document.getElementById("useProxyStreamToggle").checked;
+      const customRef = document.getElementById("playerRefererInput").value.trim();
+
+      const badge = document.getElementById("modalActiveSourceBadge");
+      badge.textContent = source.label + (useProxy && source.type !== "iframe" ? " · 🛡️ Proxy+Header" : "");
+      badge.classList.remove("hidden");
+
+      const directLinkBtn = document.getElementById("activeSourceDirectLink");
+      directLinkBtn.href = source.url;
+
+      const videoEl = document.getElementById("modalVideo");
+      const iframeEl = document.getElementById("modalIframe");
+
+      if (source.type === "hls") {
+        videoEl.classList.remove("hidden");
+        const streamUrl = useProxy ? buildProxyStreamUrl(source.url, customRef) : source.url;
+
+        if (window.Hls && Hls.isSupported()) {
+          const hlsConfig = {
+            enableWorker: true,
+            xhrSetup: (xhr, url) => {
+              xhr.withCredentials = false;
+              // หากเปิดโหมด Proxy+Header ให้ส่งทุก segment/manifest ผ่าน Proxy พร้อม Header Referer
+              if (useProxy && !url.includes("?url=") && !url.includes("corsproxy.io")) {
+                const proxied = buildProxyStreamUrl(url, customRef);
+                xhr.open("GET", proxied, true);
+              }
+            }
+          };
+          hlsInstance = new Hls(hlsConfig);
+          hlsInstance.loadSource(streamUrl);
+          hlsInstance.attachMedia(videoEl);
+          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+            videoEl.play().catch(() => {});
+          });
+          hlsInstance.on(Hls.Events.ERROR, (ev, data) => {
+            if (data.fatal) {
+              // ลองสลับไปใช้โหมด Proxy + Header อัตโนมัติ 1 ครั้งหากเล่นตรงโดนบล็อก
+              if (!useProxy && !currentSourceRetriedWithProxy) {
+                currentSourceRetriedWithProxy = true;
+                document.getElementById("useProxyStreamToggle").checked = true;
+                showToast("สตรีมตรงโดนบล็อก · กำลังลองเล่นผ่าน Proxy + Header...");
+                playSourceByIndex(idx, true);
+                return;
+              }
+              showPlayerOverlay("⚠️", "ไม่สามารถเล่นสตรีม HLS นี้ได้ กรุณาตั้งค่า Cloudflare Worker ในหน้า ⚙️ หรือสลับไปเลือก Player Embed ด้านล่าง");
+            }
+          });
+        } else if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+          videoEl.src = streamUrl;
+          videoEl.play().catch(() => {});
+        } else {
+          showPlayerOverlay("⚠️", "เบราว์เซอร์ไม่รองรับ HLS กรุณาลองเลือกลิงก์ MP4 หรือ Player Embed ด้านล่าง");
+        }
+      } else if (source.type === "video") {
+        videoEl.classList.remove("hidden");
+        const mediaUrl = useProxy ? buildProxyStreamUrl(source.url, customRef) : source.url;
+        videoEl.onerror = () => {
+          if (!useProxy && !currentSourceRetriedWithProxy) {
+            currentSourceRetriedWithProxy = true;
+            document.getElementById("useProxyStreamToggle").checked = true;
+            showToast("วิดีโอโดนบล็อก Header · กำลังลองเล่นผ่าน Proxy + Referer...");
+            playSourceByIndex(idx, true);
+            return;
+          }
+          showPlayerOverlay("⚠️", "เล่นไฟล์วิดีโอนี้ไม่ได้ (เว็บต้นทางบล็อกการเล่นข้ามโดเมน) ลองตั้งค่า Cloudflare Worker ใน ⚙️ หรือเลือก Player Embed ด้านล่าง");
+        };
+        videoEl.src = mediaUrl;
+        videoEl.play().catch(() => {});
+      } else {
+        iframeEl.classList.remove("hidden");
+        iframeEl.src = source.url;
+      }
+    }
+
+    function renderSourceOptions() {
+      const listEl = document.getElementById("sourceOptionsList");
+      if (currentModalSources.length === 0) {
+        listEl.innerHTML = `<span class="text-xs text-zinc-500">ไม่พบลิงก์วิดีโอ</span>`;
+        return;
+      }
+
+      listEl.innerHTML = currentModalSources.map((src, idx) => {
+        const isActive = idx === activeSourceIndex;
+        const icon = src.isWebpage ? "🌐" : src.type === "hls" ? "📡" : src.type === "video" ? "🎬" : "▶️";
+        const activeStyle = isActive
+          ? "bg-accent text-white border-accent shadow-sm"
+          : src.isWebpage
+            ? "bg-zinc-900/80 text-zinc-400 border-borderDark/70 hover:text-zinc-200"
+            : src.type === "iframe"
+              ? "bg-sky-500/10 text-sky-300 border-sky-500/40 hover:bg-sky-500/20"
+              : "bg-emerald-500/10 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/20";
+
+        return `
+          <button onclick="playSourceByIndex(${idx})" title="${escapeAttr(src.url)}"
+            class="px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition max-w-full ${activeStyle}">
+            <span>${icon}</span>
+            <span class="truncate max-w-[220px]">${escapeHtml(src.label)}</span>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function copyActiveSourceUrl() {
+      const src = currentModalSources[activeSourceIndex];
+      if (!src) return;
+      const ta = document.createElement("textarea");
+      ta.value = src.url;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast("คัดลอกลิงก์วิดีโอแล้ว");
+      } catch {
+        showToast("คัดลอกลิงก์ไม่สำเร็จ");
+      }
+      document.body.removeChild(ta);
+    }
+
+    function closePlayerModal(hideModal = true) {
+      if (extractAbortController) {
+        extractAbortController.abort();
+        extractAbortController = null;
+      }
+      destroyActivePlayer();
+      if (hideModal) {
+        document.getElementById("playerModal").classList.add("hidden");
+        currentModalVideo = null;
+        currentModalSources = [];
+        activeSourceIndex = -1;
+      }
+    }
+
+    // =========================================================================
+    // 8. โหมดแสดงหน้าเว็บในแอป (In-App Iframe Viewer)
+    // =========================================================================
+    function openSiteInIframeView(siteId) {
+      activeIframeSiteId = siteId;
+      switchView("iframe");
+      loadSiteInIframe(siteId);
+    }
+
+    function renderIframeTabs() {
+      const container = document.getElementById("iframeTabs");
+      const chosenSites = lastSearchedSites.length > 0
+        ? lastSearchedSites
+        : sites.filter(s => selected.has(s.id));
+
+      if (chosenSites.length === 0) {
+        container.innerHTML = `<span class="text-xs text-zinc-400">ยังไม่ได้เลือกเว็บไซต์</span>`;
+        return;
+      }
+
+      if (!activeIframeSiteId || !chosenSites.some(s => s.id === activeIframeSiteId)) {
+        activeIframeSiteId = chosenSites[0].id;
+      }
+
+      container.innerHTML = chosenSites.map(site => {
+        const active = site.id === activeIframeSiteId;
+        return `
+          <button onclick="loadSiteInIframe('${site.id}')"
+            class="shrink-0 px-3.5 py-2 rounded-xl text-xs font-medium border transition ${
+              active
+                ? "bg-accent text-white border-accent"
+                : "bg-card text-zinc-300 border-borderDark hover:border-zinc-500"
+            }">
+            ${escapeHtml(site.name)}
+          </button>
+        `;
+      }).join("");
+
+      if (lastSearchedQuery) {
+        loadSiteInIframe(activeIframeSiteId, false);
+      }
+    }
+
+    function loadSiteInIframe(siteId, reRenderTabs = true) {
+      activeIframeSiteId = siteId;
+      const site = sites.find(s => s.id === siteId);
+      if (!site) return;
+
+      const q = lastSearchedQuery || document.getElementById("query").value.trim();
+      const url = q ? buildSearchUrl(site.search, q) : site.home;
+
+      document.getElementById("iframePlaceholder").classList.add("hidden");
+      document.getElementById("iframeToolbar").classList.remove("hidden");
+      document.getElementById("iframeSiteName").textContent = site.name;
+      document.getElementById("iframeUrlText").textContent = url;
+      document.getElementById("iframeExternalLink").href = url;
+
+      const iframe = document.getElementById("mainIframe");
+      iframe.classList.remove("hidden");
+      if (iframe.src !== url) {
+        iframe.src = url;
+      }
+
+      if (reRenderTabs) renderIframeTabs();
+    }
+
+    function reloadActiveIframe() {
+      const iframe = document.getElementById("mainIframe");
+      if (iframe.src) {
+        const current = iframe.src;
+        iframe.src = "about:blank";
+        setTimeout(() => { iframe.src = current; }, 80);
+      }
+    }
+
+    // =========================================================================
+    // 9. การจัดการรายการเว็บไซต์ (Site Picker) และประวัติ
+    // =========================================================================
+    function renderGroupTabs() {
+      const box = document.getElementById("groupTabs");
+      box.innerHTML = groups.map(g => `
+        <button onclick="setGroup('${g.id}')"
+          class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition ${
+            currentGroup === g.id
+              ? "bg-accent/15 border-accent text-accent"
+              : "bg-card border-borderDark text-zinc-400 hover:text-white"
+          }">
+          ${g.label}
+        </button>
+      `).join("");
+    }
+
+    function setGroup(id) {
+      currentGroup = id;
+      renderGroupTabs();
+      renderSites();
+    }
+
+    function renderSites() {
+      const grid = document.getElementById("sitesGrid");
+      const filtered = currentGroup === "all" ? sites : sites.filter(s => s.group === currentGroup);
+
+      grid.innerHTML = filtered.map(site => {
+        const isSel = selected.has(site.id);
+        return `
+          <div onclick="toggleSite('${site.id}')"
+            class="relative p-3 rounded-2xl border cursor-pointer select-none transition ${
+              isSel
+                ? "border-accent bg-accent/10"
+                : "border-borderDark bg-card hover:bg-cardHover"
+            }">
+            <div class="absolute top-2.5 right-2.5 w-4 h-4 rounded-full border flex items-center justify-center text-[10px] ${
+              isSel ? "bg-accent border-accent text-white" : "border-zinc-600 text-transparent"
+            }">✓</div>
+            <div class="text-sm font-semibold pr-5 truncate ${isSel ? "text-white" : "text-zinc-200"}">
+              ${escapeHtml(site.name)}
+            </div>
+            <div class="text-[11px] mt-0.5 ${site.directApi ? "text-emerald-400 font-medium" : "text-zinc-400"}">
+              ${escapeHtml(site.tag)}
+            </div>
+          </div>
+        `;
+      }).join("");
+      updateCount();
+    }
+
+    function toggleSite(id) {
+      if (selected.has(id)) selected.delete(id);
+      else selected.add(id);
+      saveSelected();
+      renderSites();
+    }
+
+    function selectGroup() {
+      const filtered = currentGroup === "all" ? sites : sites.filter(s => s.group === currentGroup);
+      filtered.forEach(s => selected.add(s.id));
+      saveSelected();
+      renderSites();
+    }
+
+    function selectAll() {
+      sites.forEach(s => selected.add(s.id));
+      saveSelected();
+      renderSites();
+    }
+
+    function selectNone() {
+      selected.clear();
+      saveSelected();
+      renderSites();
+    }
+
+    function updateCount() {
+      document.getElementById("selectedCountBadge").textContent = selected.size;
+    }
+
+    function clearQuery() {
+      document.getElementById("query").value = "";
+      document.getElementById("clearQueryBtn").classList.add("hidden");
+      document.getElementById("query").focus();
+    }
+
+    // ประวัติการค้นหา
+    function getHistory() {
+      try {
+        return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function addHistory(q) {
+      let hist = getHistory().filter(h => h.q !== q);
+      hist.unshift({ q, t: Date.now() });
+      hist = hist.slice(0, 20);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(hist));
+      renderHistory();
+      renderQuickHistory();
+    }
+
+    function removeHistory(q) {
+      const hist = getHistory().filter(h => h.q !== q);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(hist));
+      renderHistory();
+      renderQuickHistory();
+    }
+
+    function clearHistory() {
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
+      renderQuickHistory();
+      showToast("ล้างประวัติการค้นหาแล้ว");
+    }
+
+    function useHistory(q) {
+      document.getElementById("query").value = q;
+      document.getElementById("clearQueryBtn").classList.remove("hidden");
+      doSearch();
+    }
+
+    function renderHistory() {
+      const box = document.getElementById("historyList");
+      const hist = getHistory();
+      if (hist.length === 0) {
+        box.innerHTML = `<div class="text-xs text-zinc-500 py-2">ยังไม่มีประวัติการค้นหา</div>`;
+        return;
+      }
+      box.innerHTML = hist.map(h => {
+        const d = new Date(h.t);
+        const time = d.toLocaleDateString("th-TH", { day: "numeric", month: "short" }) + " " +
+                     d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+        const safeQ = escapeAttr(h.q).replace(/'/g, "\\'");
+        return `
+          <div onclick="useHistory('${safeQ}')"
+            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-card hover:bg-cardHover border border-borderDark cursor-pointer transition">
+            <span class="flex-1 text-sm text-zinc-200 truncate">${escapeHtml(h.q)}</span>
+            <span class="text-[11px] text-zinc-500 shrink-0">${time}</span>
+            <button onclick="event.stopPropagation(); removeHistory('${safeQ}')" class="text-zinc-500 hover:text-accent px-1">✕</button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderQuickHistory() {
+      const box = document.getElementById("quickHistoryChips");
+      const hist = getHistory().slice(0, 6);
+      if (hist.length === 0) {
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = hist.map(h => {
+        const safeQ = escapeAttr(h.q).replace(/'/g, "\\'");
+        return `
+          <button onclick="useHistory('${safeQ}')"
+            class="px-3 py-1 rounded-full bg-bg hover:bg-cardHover border border-borderDark text-xs text-zinc-300 transition">
+            🕒 ${escapeHtml(h.q)}
+          </button>
+        `;
+      }).join("");
+    }
+
+    // =========================================================================
+    // 10. ฟังก์ชันช่วยเหลือด้านความปลอดภัย (Sanitize) และ Toast
+    // =========================================================================
+    function isValidHttpUrl(str) {
+      try {
+        const u = new URL(str);
+        return u.protocol === "http:" || u.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, "&#39;");
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.remove("opacity-0");
+      t.classList.add("opacity-100");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        t.classList.remove("opacity-100");
+        t.classList.add("opacity-0");
+      }, 2600);
+    }
+
+    // เริ่มการทำงานเมื่อโหลดหน้าเว็บ
+    window.addEventListener("DOMContentLoaded", init);
+  </script>
+</body>
+</html>
